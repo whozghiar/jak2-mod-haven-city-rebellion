@@ -24,10 +24,17 @@ It also has 8 HP, rolls its own weapon and keeps a ranged standoff distance (§6
 A separate, manually-triggered function makes it fight another guard on purpose (also §5). It is
 mixed into Haven City's ambient guard traffic while City Insurrection is enabled (§9.2).
 
-The source asset is `custom_assets/jak2/models/custom_levels/crimson-blue-guard.glb` (also copied
-to `custom_assets/jak2/models/common/crimson-blue-guard-lod0.glb`, see §4.3): the decompiled native
-`crimson-guard` skeleton + all 40 of its animations, re-skinned with a recolored texture set in
-Blender, then re-exported.
+The model is made from the player's own Jak 2 disc, never committed: `mod_models`
+(`scripts/modding/mod_models.py`, `task modding-models` in a clone, the extractor at a launcher
+install) reads `custom_assets/jak2/models/models.jsonc`, rips `FRA.DGO`'s `crimson-guard-lod0`
+(the native skeleton of 38 joints, its 40 clips already in the stock order, its 37 primitives)
+and writes `custom_assets/jak2/models/custom_levels/crimson-blue-guard.glb` (build-actor) and
+`custom_assets/jak2/models/common/crimson-blue-guard-lod0.glb` (the renderer, §4.3), both
+gitignored. The red armor images turn blue there (recolor rule: hues -15 to 15 degrees turned
+216, saturation 0.3 or more, brightness x 0.88; renamed `<image>-crimson-blue-guard`), and the
+dark guard's yellow armor pieces take the red guard's images first (the manifest's `images`), as
+the hand-painted model committed before did. That model differed only there: its six blue images
+were 128 x 128 copies (32 and 64 here), of the same colors.
 
 ## 2. The core problem: animation slot indices
 
@@ -76,15 +83,12 @@ unaffected.
 (build-actor "crimson-blue-guard" :force-run #t :native-header #t)
 ```
 
-### 3.2 Reordering the source `.glb`'s animation array
+### 3.2 The clip order
 
-A one-off Python script reordered `crimson-blue-guard.glb`'s `animations` JSON array (pure
-reordering of array elements — no accessor/bufferView/mesh data touched) to match the 40-name
-canonical order from `art-group-info.min.json` above. Combined with the 4-slot native header,
-this makes `crimson-blue-guard-ag`'s slot N hold the *same* animation as `crimson-guard-ag`'s slot
-N, for every N. If you ever need to rebuild the `.glb` from a fresh Blender export, re-run
-`python scripts/modding/reorder_crimson_guard_glb_anims.py <in.glb> <out.glb>` before running
-`build-actor`, or your animation indices will drift again.
+`crimson-blue-guard-ag`'s clip N must be `crimson-guard-ag`'s clip N. The rip's clips are already
+in that order (the 40 names of `art-group-info.min.json`), and `mod_models` keeps it; together
+with the 4-slot native header the slots line up. (A Blender export sorts clips by name: the model
+is no longer exported from Blender, so the former reorder script is gone.)
 
 With both pieces in place, `crimson-blue-guard` needs only to override
 `init-enemy!` (`goal_src/jak2/levels/city/traffic/citizen/crimson-blue-guard.gc`) to point at its
@@ -111,8 +115,7 @@ guard's own art group, so the `.glb`'s clips are only a fallback.
 
 ### 3.3 The red guard's clips
 
-The `.glb`'s clips, exported through Blender, did not play like the stock ones (pace, and no effect
-frames). `crimson-blue-guard-wear-red-clips`, called by `init-enemy!` right after
+The model's own clips did not play like the stock ones (pace, and no effect frames). `crimson-blue-guard-wear-red-clips`, called by `init-enemy!` right after
 `initialize-skeleton`, makes the draw-control look its clips up in the stock `crimson-guard-ag`
 instead: it finds that art group in the guard's own level directory (`string-array` /
 `art-group-array`, never `load-to-heap-by-name`, which loads from disk in a debug boot), checks
@@ -230,8 +233,8 @@ decompiler bakes them into `.fr3` files, looked up **by name** at runtime. See
 `build_actor.cpp` literally reuses a hardcoded dummy mesh) — without Circuit 2, the guard spawns,
 moves and makes sound normally, but is **invisible**.
 
-The fix: a second copy of the same `.glb`, renamed to match the placeholder merc-ctrl's own name
-(`<art-group-name>-lod0`, here `crimson-blue-guard-lod0.glb`), dropped in
+The fix: a second copy of the same model, named after the placeholder merc-ctrl
+(`<art-group-name>-lod0`, here `crimson-blue-guard-lod0.glb`), written by `mod_models` in
 `custom_assets/jak2/models/common/`. The decompiler's `add_custom_model_to_level`
 (`decompiler/level_extractor/extract_merc.cpp`) auto-scans that folder at `task extract` time — no
 config needed — and bakes the model + all its textures into `GAME.fr3` (`common` → always
@@ -299,7 +302,8 @@ without raising the alert ("Reciprocal retaliation", §9.2).
 | `goal_src/jak2/dgos/cwi.gd` | `"crimson-blue-guard.o"` added next to `"guard.o"` | code residency |
 | `goal_src/jak2/dgos/{cas,dg1,fdb,fea,fob,fra,lwidea,lwideb,lwidec,pae}.gd` | `"crimson-blue-guard-ag.go"` added next to each `"crimson-guard-ag.go"` | art residency, matching the stock guard's footprint exactly |
 | `goal_src/jak2/levels/city/traffic/traffic-manager.gc` | `(declare-type crimson-blue-guard crimson-guard)`, `*crimson-blue-guard-ratio*` (default `2`, no longer read), `*mod-city-guard-spawn-blue-hook*` faction pick in the `crimson-guard-1`/`crimson-guard-2` and `crimson-guard-0` arms of `traffic-object-spawn`, `spawn-crimson-blue-guard-debug` REPL helper | mixes the blue variant into ambient city traffic, without touching the traffic-type enum or any weighting table; gives a one-liner to force-spawn one for testing |
-| `custom_assets/jak2/models/common/crimson-blue-guard-lod0.glb` (new) | copy of the build-actor `.glb`, renamed | Circuit 2 — see §4.3 |
+| `custom_assets/jak2/models/models.jsonc` | the blue guard model made from the disc (rip of `FRA.DGO`, `images`, `recolor`); both `.glb` gitignored | no game file in the repository — see §1, §4.3 |
+| `scripts/modding/mod_models.py` | a model's `images` (an image of the rip in place of another) and the recolor rule's `value` (brightness) | the blue guard's dark armor pieces and its blue's shade (master-dev candidate) |
 | `goal_src/jak2/levels/city/traffic/citizen/crimson-blue-guard.gc` | `citizen-init!`, `general-event-handler` overrides + standalone `crimson-blue-guard-attack-guards` function | passivity toward Jak + manual guard-vs-guard trigger — see §5 |
 | `goal_src/jak2/levels/city/traffic/citizen/crimson-blue-guard.gc` | no `crimson-guard-method-214`/`216`/`222` override (gun shot, line-of-sight probe, taser lightning) | both `.glb` copies keep the native 38-bone skeleton, so the inherited methods read the muzzle/beam origin from native joints 14/15 ("blast"/"dirblast") unchanged; the former method-214 override is gone (§9.3) |
 | `goal_src/jak2/levels/city/traffic/citizen/crimson-blue-guard.gc` | `crimson-blue-guard-wear-red-clips`, `crimson-blue-guard-start-death`, `crimson-blue-guard-death-cloud`, `'effect-control` case of `general-event-handler` | the red guard's clips and stock death states; the `death-default` cloud made by hand, since its `death-timer` crashes the generic renderer on the dummy build-actor `merc-ctrl` (§3.3, §3.4) |
@@ -331,7 +335,9 @@ custom art-group link path in `joint.gc`/`level.gc` is inert. The C++
 
 1. `task build-release-game` (or `build-debug-game`) — only needed after a C++ change
    (`build_actor.cpp`/`Tools.cpp`); not needed for GOAL-only iteration.
-2. `task extract` — required once (or after the `.glb` model changes) to bake Circuit 2, see §4.3.
+2. `task modding-models -- --game jak2` (needs Jak 3's disc too, for the voices), then
+   `task extract` — required once (or after `models.jsonc` changes) to make the model and bake
+   Circuit 2, see §4.3.
    Check the log for `Adding custom model crimson-blue-guard-lod0 to common` and no
    `merc failed to find texture` for it.
 3. `task repl`, then `(mi)` — must reach "Successfully built all N targets" with no
@@ -372,7 +378,7 @@ custom art-group link path in `joint.gc`/`level.gc` is inert. The C++
 | Item | State |
 |---|---|
 | `build-actor :native-header #t` (C++ + GOAL macro) | ✅ done, compiled and boot-tested |
-| `.glb` animation reordering | ✅ done, verified programmatically and in-game (correct animations play) |
+| Model made from the disc (`models.jsonc`) | ✅ done: joints, clips and primitives equal to the former committed model; smoke tests T2, T3 |
 | `crimson-blue-guard` entity (`deftype`/`defskelgroup`/`init-enemy!`) | ✅ done, compiled and boot-tested |
 | DGO residency (code + art, 11 files) | ✅ done |
 | Ambient traffic mixing | ✅ done, boot-tested |

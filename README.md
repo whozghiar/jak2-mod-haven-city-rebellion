@@ -106,9 +106,12 @@ Required once if C++ engine tools have changed:
 task build-release-game
 ```
 
-### 3. Asset Extraction
-Required once to extract the custom model and textures into `GAME.fr3`:
+### 3. Models and Voices from Your Discs
+The mod ships no game file: the blue guard model is made from your own Jak 2 disc, and the Jak 3
+voices are copied from your Jak 3 disc (both games must be extracted in `iso_data/`). The OpenGOAL
+Launcher does this at install. In a development clone, once (or after `models.jsonc` changes):
 ```bash
+task modding-models -- --game jak2
 task extract
 ```
 

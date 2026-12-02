@@ -104,3 +104,6 @@ graphify-out/*
 
 # Haven City Rebellion: Jak 3 voice files copied from the player's disc (custom_assets/jak2/models/models.jsonc)
 custom_assets/jak2/voices/jak3/
+# Haven City Rebellion: the blue guard model, made from the player's Jak 2 disc (custom_assets/jak2/models/models.jsonc)
+custom_assets/jak2/models/common/crimson-blue-guard-lod0.glb
+custom_assets/jak2/models/custom_levels/crimson-blue-guard.glb
