@@ -7,6 +7,7 @@
 
 #include "game/common/dgo_rpc_types.h"
 #include "game/overlord/common/dma.h"
+#include "game/overlord/common/fake_iso.h"
 #include "game/overlord/common/iso.h"
 #include "game/overlord/common/srpc.h"
 #include "game/overlord/jak2/iso_api.h"
@@ -177,8 +178,9 @@ u32 InitISOFS() {
   FileRecord* vagdir_file = FindISOFile("VAGDIR.AYB");
   if (vagdir_file) {
     LoadISOFileToIOP(vagdir_file, (u8*)&gVagDir, sizeof(gVagDir));
-    // MOD haven-city-rebellion: a mod's own voice lines, when it built them (see iso.h)
-    FileRecord* vagdir_mod_file = FindISOFile("VAGDIRM.AYB");
+    // MOD haven-city-rebellion: a mod's own voice lines, when it built them (see iso.h). Looked up
+    // only when the file is there: FindISOFile logs every name it doesn't find.
+    FileRecord* vagdir_mod_file = FS_Exists("VAGDIRM.AYB") ? FindISOFile("VAGDIRM.AYB") : nullptr;
     if (vagdir_mod_file) {
       LoadISOFileToIOP(vagdir_mod_file, (u8*)&gVagDirMod, sizeof(gVagDirMod));
       if (gVagDirMod.count > VAG_COUNT) {

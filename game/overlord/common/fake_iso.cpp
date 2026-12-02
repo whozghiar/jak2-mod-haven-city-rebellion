@@ -97,6 +97,23 @@ FileRecord* FS_Find(const char* name) {
 }
 
 /*!
+ * Is this file (a normal 8.3 name) on the disc? FS_Find without its error log, for files a mod
+ * builds only in some setups (MOD haven-city-rebellion).
+ */
+bool FS_Exists(const char* name) {
+  char name_buff[16];
+  MakeISOName(name_buff, name);
+  const uint32_t* buff = (const uint32_t*)name_buff;
+  for (uint32_t i = 0; i < fake_iso_entry_count; i++) {
+    const uint32_t* ref = (uint32_t*)sFiles[i].name;
+    if (ref[0] == buff[0] && ref[1] == buff[1] && ref[2] == buff[2]) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/*!
  * Find a file on the disc.  Uses the "ISO name" of the file, which is different from the normal 8.3
  * name.  This can be generated with MakeISOFile.
  * This is an ISO FS API Function.

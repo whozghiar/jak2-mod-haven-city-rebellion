@@ -580,6 +580,29 @@ std::vector<u8> read_jak3_wad_range(const fs::path& path, size_t offset, size_t 
 }
 }  // namespace
 
+/*!
+ * A Jak 3 line ends with an "end" frame (ADPCM flag 1) and a closing frame (flag 7); Jak 2's lines
+ * have flag 0 throughout, and Jak 2's overlord ends a stream by its size: the end flag stopped the
+ * voice before the overlord saw the line end, so the line never finished and held the guard voice
+ * channel. Drops the closing frames, clears the end flags and shrinks the header's size to match.
+ * Modifies line (VAG header and ADPCM data) in place.
+ */
+void strip_jak3_vag_end(std::vector<u8>& line) {
+  size_t end = line.size();
+  while (end >= 0x30 + 16 && line[end - 16 + 1] == 7) {
+    end -= 16;
+  }
+  line.resize(end);
+  for (size_t f = 0x30; f + 16 <= line.size(); f += 16) {
+    line[f + 1] &= (u8)~1;
+  }
+  u32 size = (u32)(line.size() - 0x30);
+  bool big_endian = memcmp(line.data(), "VAGp", 4) == 0;
+  for (int i = 0; i < 4; i++) {
+    line[12 + (big_endian ? i : 3 - i)] = (u8)(size >> (24 - 8 * i));
+  }
+}
+
 PackJak3VagsTool::PackJak3VagsTool() : Tool("pack-jak3-vags") {}
 
 /*!
@@ -653,6 +676,7 @@ bool PackJak3VagsTool::run(const ToolInput& task, const PathMap&) {
       size_t start = (size_t)(e >> 48) * kPage;
       auto header = read_jak3_wad_range(src, start, 0x30);
       auto line = read_jak3_wad_range(src, start, 0x30 + jak3_vag_header_field(header.data(), 12));
+      strip_jak3_vag_end(line);
       if (w == 1) {
         // the directory: 8 characters, space padded, the start sector, mono
         u8* entry = out_dir.data() + 4 + i * 16;
