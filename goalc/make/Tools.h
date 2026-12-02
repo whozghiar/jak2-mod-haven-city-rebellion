@@ -142,3 +142,13 @@ class AppendSbkTool : public Tool {
  private:
   goos::Reader m_reader;
 };
+/*!
+ * MOD haven-city-rebellion: pack-jak3-vags. Voice lines of Jak 3's disc packed as a second Jak 2
+ * VAG directory and wads (VAGDIRM.AYB, VAGWADM.<language>), which Jak 2's overlord reads after
+ * its own (game/overlord/jak2/iso.cpp). See PackJak3VagsTool::run.
+ */
+class PackJak3VagsTool : public Tool {
+ public:
+  PackJak3VagsTool();
+  bool run(const ToolInput& task, const PathMap& path_map) override;
+};

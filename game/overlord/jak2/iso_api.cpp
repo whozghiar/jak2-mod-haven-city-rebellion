@@ -48,7 +48,8 @@ void EEVagAndVagwad(char* name, VagCmd* cmd) {
 
 LAB_0000cc60:
   cmd->vag_dir_entry = FindVAGFile(name_buff);
-  memcpy(name_buff, "VAGWAD  ", 8);
+  // MOD haven-city-rebellion: a mod's own line is in VAGWADM (iso.h)
+  memcpy(name_buff, IsModVagEntry(cmd->vag_dir_entry) ? "VAGWADM " : "VAGWAD  ", 8);
   strncpy(name_buff + 8, gLanguage, 4);
   cmd->file_record = (isofs->find_in)(name_buff);
 }
@@ -89,7 +90,8 @@ void QueueVAGStream(VagStrListNode* param_1) {
       pbVar4 = (local_20 + iVar2);
     } while (iVar2 < 0xc);
     cmd.vag_dir_entry = FindVAGFile(local_20);
-    strcpy(local_20, "VAGWAD     ");
+    // MOD haven-city-rebellion: a mod's own line is in VAGWADM (iso.h)
+    strcpy(local_20, IsModVagEntry(cmd.vag_dir_entry) ? "VAGWADM    " : "VAGWAD     ");
     strncpy(local_20 + 8, gLanguage, 3);
     cmd.file_record = (isofs->find_in)(local_20);
     cmd.vol_multiplier = param_1->vol_multiplier;

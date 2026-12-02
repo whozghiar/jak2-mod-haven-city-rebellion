@@ -173,6 +173,11 @@ struct VagDir {
   VagDirEntry vag[VAG_COUNT];
 };
 extern VagDir gVagDir;
+// MOD haven-city-rebellion: a second VAG directory of a mod's own voice lines (VAGDIRM.AYB, same
+// format as VAGDIR.AYB, its lines in VAGWADM.<language>), loaded when the file exists. A mod adds
+// lines this way without rewriting the disc's VAGWAD files (Jak 2's directory is full: 2728 of 2728).
+extern VagDir gVagDirMod;
+bool IsModVagEntry(const VagDirEntry* entry);
 extern s32 iso_mbx;
 
 }  // namespace jak2

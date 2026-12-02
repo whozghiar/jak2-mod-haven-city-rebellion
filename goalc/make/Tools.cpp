@@ -14,6 +14,9 @@
 #include "goalc/data_compiler/game_count.h"
 #include "goalc/data_compiler/game_text_common.h"
 
+#include <cctype>
+#include <map>
+
 #include "fmt/format.h"
 
 CompilerTool::CompilerTool(Compiler* compiler) : Tool("goalc"), m_compiler(compiler) {}
@@ -534,5 +537,142 @@ bool AppendSbkTool::run(const ToolInput& task, const PathMap&) {
   sbk::append_sbk_from_dir(file_util::get_file_path({task.input.at(0)}),
                            file_util::get_file_path({task.input.at(1)}),
                            file_util::get_file_path({task.output.at(0)}), only_names);
+  return true;
+}
+namespace {
+// MOD haven-city-rebellion: a Jak 3 VAG directory name (42 bits: two halves of 4 characters in
+// base 38, A-Z 1-26, 0-9 27-36, '-' 37, space 0; game/overlord/jak3/isocommon.cpp) back to text.
+std::string unpack_jak3_vag_name(u64 packed) {
+  std::string out;
+  for (u64 half : {(packed >> 21) & 0x1fffff, packed & 0x1fffff}) {
+    char cs[4];
+    for (int i = 3; i >= 0; i--) {
+      u64 v = half % 38;
+      half /= 38;
+      cs[i] = v == 0 ? ' ' : v <= 26 ? (char)('A' + v - 1) : v <= 36 ? (char)('0' + v - 27) : '-';
+    }
+    out.append(cs, 4);
+  }
+  return out;
+}
+
+// a field of a VAG header: big endian after "VAGp", little endian after "pGAV"
+u32 jak3_vag_header_field(const u8* header, int offset) {
+  const u8* p = header + offset;
+  if (memcmp(header, "VAGp", 4) == 0) {
+    return ((u32)p[0] << 24) | ((u32)p[1] << 16) | ((u32)p[2] << 8) | p[3];
+  }
+  return ((u32)p[3] << 24) | ((u32)p[2] << 16) | ((u32)p[1] << 8) | p[0];
+}
+
+// size bytes of a big file from offset (only the lines are read)
+std::vector<u8> read_jak3_wad_range(const fs::path& path, size_t offset, size_t size) {
+  std::vector<u8> out(size);
+  FILE* fp = file_util::open_file(path, "rb");
+  if (!fp || fseek(fp, (long)offset, SEEK_SET) != 0 || fread(out.data(), 1, size, fp) != size) {
+    if (fp) {
+      fclose(fp);
+    }
+    throw std::runtime_error(fmt::format("[pack-jak3-vags] failed to read {}", path.string()));
+  }
+  fclose(fp);
+  return out;
+}
+}  // namespace
+
+PackJak3VagsTool::PackJak3VagsTool() : Tool("pack-jak3-vags") {}
+
+/*!
+ * in: Jak 3's VAGDIR.AYB, then one or more of Jak 3's language wads (VAGWAD.ENG first, the
+ * fallback). arg: the lines, by name (grds101a ...). out: the Jak 2 directory (VAGDIRM.AYB), then
+ * a wad per language (VAGWADM.<language>): from Jak 3's wad of the same language when it is an
+ * input, else from the first.
+ * Jak 3's directory: a 16 byte header (count at 12), then a 64-bit entry per line: name (42 bits),
+ * stereo (bit 42), international (bit 43), sample rate index (44-47), start in 32 KB pages (48-63);
+ * a line is its VAG header (0x30 bytes, data size at 12, sample rate at 16) and its ADPCM data.
+ * Jak 2's: a count, then {8 characters, start in 2048 byte sectors, flags (1: stereo)}; its overlord
+ * reads the sample rate from the line's own header. Only mono lines of the language wads are
+ * packed (Jak 3's guard lines are all such).
+ */
+bool PackJak3VagsTool::run(const ToolInput& task, const PathMap&) {
+  if (task.input.size() < 2 || task.output.size() < 2) {
+    throw std::runtime_error("[pack-jak3-vags] Expected a directory and wads in, a directory and wads out");
+  }
+  auto dir = file_util::read_binary_file(file_util::get_file_path({task.input.at(0)}));
+  u32 count;
+  memcpy(&count, dir.data() + 12, 4);
+  std::map<std::string, u64> entries;
+  for (u32 i = 0; i < count; i++) {
+    u64 e;
+    memcpy(&e, dir.data() + 16 + i * 8, 8);
+    auto name = unpack_jak3_vag_name(e & ((1ull << 42) - 1));
+    while (!name.empty() && name.back() == ' ') {
+      name.pop_back();
+    }
+    entries[name] = e;
+  }
+
+  // the wad of each output language: Jak 3's of that language when given, else the first given
+  std::map<std::string, fs::path> src_wads;
+  for (size_t i = 1; i < task.input.size(); i++) {
+    auto path = file_util::get_file_path({task.input.at(i)});
+    src_wads[fs::path(path).extension().string()] = path;
+  }
+  auto fallback = file_util::get_file_path({task.input.at(1)});
+
+  std::vector<std::string> names;
+  goos::for_each_in_list(task.arg, [&](const goos::Object& o) {
+    auto name = o.print();
+    for (auto& c : name) {
+      c = (char)toupper(c);
+    }
+    names.push_back(name);
+  });
+  if (names.size() > 2728) {
+    throw std::runtime_error("[pack-jak3-vags] more lines than a Jak 2 VAG directory holds");
+  }
+
+  constexpr size_t kPage = 0x8000;
+  constexpr size_t kSector = 2048;
+  std::vector<u8> out_dir(4 + names.size() * 16, 0);
+  u32 n = (u32)names.size();
+  memcpy(out_dir.data(), &n, 4);
+  for (size_t w = 1; w < task.output.size(); w++) {
+    auto lang = fs::path(task.output.at(w)).extension().string();
+    auto src = src_wads.count(lang) ? src_wads.at(lang) : fs::path(fallback);
+    std::vector<u8> wad;
+    for (size_t i = 0; i < names.size(); i++) {
+      auto it = entries.find(names[i]);
+      if (it == entries.end()) {
+        throw std::runtime_error(fmt::format("[pack-jak3-vags] {} isn't a Jak 3 line", names[i]));
+      }
+      u64 e = it->second;
+      if ((e >> 42) & 3) {
+        throw std::runtime_error(fmt::format("[pack-jak3-vags] {} is stereo or international", names[i]));
+      }
+      size_t start = (size_t)(e >> 48) * kPage;
+      auto header = read_jak3_wad_range(src, start, 0x30);
+      auto line = read_jak3_wad_range(src, start, 0x30 + jak3_vag_header_field(header.data(), 12));
+      if (w == 1) {
+        // the directory: 8 characters, space padded, the start sector, mono
+        u8* entry = out_dir.data() + 4 + i * 16;
+        memset(entry, ' ', 8);
+        memcpy(entry, names[i].data(), std::min<size_t>(8, names[i].size()));
+        u32 sector = (u32)(wad.size() / kSector);
+        memcpy(entry + 8, &sector, 4);
+      } else {
+        u32 sector;
+        memcpy(&sector, out_dir.data() + 4 + i * 16 + 8, 4);
+        if (sector * kSector != wad.size()) {
+          throw std::runtime_error("[pack-jak3-vags] a line has another size in another language");
+        }
+      }
+      wad.insert(wad.end(), line.begin(), line.end());
+      wad.resize((wad.size() + kSector - 1) / kSector * kSector, 0);
+    }
+    file_util::write_binary_file(file_util::get_file_path({task.output.at(w)}), wad.data(), wad.size());
+  }
+  file_util::write_binary_file(file_util::get_file_path({task.output.at(0)}), out_dir.data(),
+                               out_dir.size());
   return true;
 }
