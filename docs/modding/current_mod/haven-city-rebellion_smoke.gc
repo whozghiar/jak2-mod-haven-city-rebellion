@@ -1,0 +1,509 @@
+;;-*-Lisp-*-
+(in-package goal)
+
+;; SMOKE TEST SCENARIOS of Haven City Rebellion (Jak 2). One numbered scenario per test of the
+;; test notebook (docs/modding/current_mod/haven-city-rebellion_tests.md). Never list it in game.gd yourself:
+;;   python scripts/modding/smoke_test.py install jak2 docs/modding/current_mod/haven-city-rebellion_smoke.gc --scenario <n>
+;;   task compile-check
+;;   python scripts/modding/smoke_test.py run jak2 <test name>     (only with the user's go-ahead)
+;;   python scripts/modding/smoke_test.py remove jak2
+;; The runner reads the lines this file prints with (format 0 ...): "SMOKE PASS ..." and
+;; "SMOKE FAIL ..." are the results, "SMOKE DONE" ends the run.
+;;
+;; This file is compiled last into GAME. The city's code (CWI: traffic, guards, City Insurrection)
+;; is another DGO: its functions and globals are declared below and exist once the city is loaded.
+
+(defconstant SMOKE_SCENARIO 1) ;; set by `smoke_test.py install --scenario`
+;; scenario 5's pool sizes (a head count other than the mod's own)
+(defconstant SMOKE_POOL6 30)
+(defconstant SMOKE_POOL4 30)
+
+(define-extern mod-city-count-active-blue (function int))
+(define-extern mod-city-count-active-red (function int))
+(define-extern mod-city-count-total-blue (function int))
+(define-extern mod-city-count-total-red (function int))
+(define-extern city-get-current-zone (function symbol))
+(define-extern *mod-city-war-pool6-count* int)
+(define-extern *mod-city-war-pool4-count* int)
+
+;; ----------------------------------------------------------------------------
+;; Helpers
+;; ----------------------------------------------------------------------------
+
+;; Screenshot settings of our own, laid out as the kernel's: capture-pc.gc's are debug-only, so a
+;; retail boot has none.
+(deftype smoke-shot-settings (structure)
+  ((width   int32)
+   (height  int32)
+   (msaa    int32)
+   (name    uint8  244)
+   )
+  )
+
+(define *smoke-shot* (new 'static 'smoke-shot-settings :width 1280 :height 720 :msaa 4))
+
+;; Frame recording for a GIF: a screenshot every *smoke-rec-every* game frames, 640 x 480,
+;; smoke-rec-<clip>-<n>.png, from smoke-rec-frame (called once a frame by the waits below).
+(define *smoke-rec* #f)
+(define *smoke-rec-every* 3)
+(define *smoke-rec-tick* 0)
+(define *smoke-rec-n* 0)
+(define *smoke-rec-clip* (new 'global 'string 32 (the-as string #f)))
+(define *smoke-rec-name* (new 'global 'string 64 (the-as string #f)))
+
+(defun smoke-shot ((tag string))
+  "Save a screenshot <config>/OpenGOAL/jak2/screenshots/smoke-<tag>.png (written about 0.5 s
+later: wait before changing the scene). The runner copies it to out/smoke/<test>/."
+  (set! (-> *smoke-shot* width) 1280)
+  (set! (-> *smoke-shot* height) 720)
+  (set! (-> *smoke-shot* msaa) 4)
+  (format (clear *temp-string*) "smoke-~S" tag)
+  (copyn-charp<-string (-> *smoke-shot* name) *temp-string* 244)
+  (pc-register-screen-shot-settings (the-as screen-shot-settings *smoke-shot*))
+  (pc-screen-shot)
+  (format 0 "SMOKE shot smoke-~S~%" tag)
+  (none)
+  )
+
+(defun smoke-rec-start ((clip string))
+  "Start recording smoke-rec-CLIP-<n>.png frames until smoke-rec-stop."
+  (clear *smoke-rec-clip*)
+  (format *smoke-rec-clip* "~S" clip)
+  (set! *smoke-rec-tick* 0)
+  (set! *smoke-rec-n* 0)
+  ;; the window's own size and msaa (640 x 480, 2): frames of another size or msaa each set up a
+  ;; temporary framebuffer, and the game crashed a moment after 80 of them (2026-12-02)
+  (set! (-> *smoke-shot* width) 640)
+  (set! (-> *smoke-shot* height) 480)
+  (set! (-> *smoke-shot* msaa) 2)
+  (pc-register-screen-shot-settings (the-as screen-shot-settings *smoke-shot*))
+  (set! *smoke-rec* #t)
+  (none)
+  )
+
+(defun smoke-rec-stop ()
+  "Stop the recording; print its frame count and the game frames it took."
+  (set! *smoke-rec* #f)
+  (format 0 "SMOKE clip ~S frames ~D ticks ~D~%" *smoke-rec-clip* *smoke-rec-n* *smoke-rec-tick*)
+  (none)
+  )
+
+(defun smoke-rec-frame ()
+  "Once a game frame: the recording's screenshot when one is due."
+  (when *smoke-rec*
+    (when (zero? (mod *smoke-rec-tick* *smoke-rec-every*))
+      (clear *smoke-rec-name*)
+      (format *smoke-rec-name* "smoke-rec-~S-~D" *smoke-rec-clip* (+ 1000 *smoke-rec-n*))
+      (copyn-charp<-string (-> *smoke-shot* name) *smoke-rec-name* 244)
+      (pc-screen-shot)
+      (+! *smoke-rec-n* 1)
+      )
+    (+! *smoke-rec-tick* 1)
+    )
+  (none)
+  )
+
+(defun smoke-keep-jak-alive ()
+  "Full health for Jak: the war's stray grenades must not end a test."
+  (when *target*
+    (set! (-> *target* fact health) (-> *target* fact health-max))
+    )
+  (none)
+  )
+
+(defmacro smoke-wait (secs)
+  "Wait secs seconds of the scenario's clock (real time), recording frames and keeping Jak alive."
+  `(let ((t0 (current-time)))
+     (until (time-elapsed? t0 (seconds ,secs))
+       (smoke-rec-frame)
+       (smoke-keep-jak-alive)
+       (suspend)
+       )
+     )
+  )
+
+(defun smoke-check ((what string) (ok symbol))
+  "Print one result: SMOKE PASS <what> or SMOKE FAIL <what>."
+  ;; ~S prints a string without its quotes (~A keeps them)
+  (format 0 "SMOKE ~S ~S~%" (if ok "PASS" "FAIL") what)
+  (none)
+  )
+
+;; smoke-guard's search state (a lambda captures no local variable)
+(define *smoke-guard-blue?* #f)
+(define *smoke-guard-best* (the-as process-drawable #f))
+(define *smoke-guard-best-d* 0.0)
+
+(defun smoke-guard ((blue? symbol) (max-dist float))
+  "The live guard of a faction (blue: crimson-blue-guard; red: crimson-guard) nearest Jak within
+max-dist, or #f. Told by type name: the city's types are not known to GAME's code."
+  (set! *smoke-guard-blue?* blue?)
+  (set! *smoke-guard-best* #f)
+  (set! *smoke-guard-best-d* max-dist)
+  (when *target*
+    (iterate-process-tree
+      *active-pool*
+      (lambda ((p process))
+        (when (and (= (-> p type symbol) (if *smoke-guard-blue?* 'crimson-blue-guard 'crimson-guard))
+                   (not (focus-test? (the-as process-focusable p) dead inactive))
+                   )
+          (let ((d (vector-vector-distance (-> (the-as process-drawable p) root trans) (target-pos 0))))
+            ;; on Jak's own street: a guard on a walkway above or below films from a bad angle
+            (when (and (< d *smoke-guard-best-d*)
+                       (< (fabs (- (-> (the-as process-drawable p) root trans y) (-> (target-pos 0) y))) (meters 3))
+                       )
+              (set! *smoke-guard-best-d* d)
+              (set! *smoke-guard-best* (the-as process-drawable p))
+              )
+            )
+          )
+        )
+      *null-kernel-context*
+      )
+    )
+  *smoke-guard-best*
+  )
+
+(defun smoke-clip-in-ag? ((g process-drawable) (ag art-group))
+  "#t when g's current clip (channel 0) is one of the art group ag's elements."
+  (let ((fg (-> g skel root-channel 0 frame-group))
+        (found #f)
+        )
+    (when (and fg ag)
+      (dotimes (i (-> ag length))
+        (if (= (-> ag data i) fg)
+            (set! found #t)
+            )
+        )
+      )
+    found
+    )
+  )
+
+(define-extern mod-city-insurrection-debug (function none))
+
+(defun smoke-guard-pools ()
+  "Print the guards per faction (active/total) and the zone, then the mod's debug dump (pool
+want-counts, density) on stdout."
+  (format 0 "SMOKE pools blue ~D/~D red ~D/~D zone ~A~%"
+          (mod-city-count-active-blue) (mod-city-count-total-blue)
+          (mod-city-count-active-red) (mod-city-count-total-red)
+          (city-get-current-zone))
+  (mod-city-insurrection-debug)
+  (none)
+  )
+
+;; nav meshes already printed by smoke-nav-meshes
+(define *smoke-seen-meshes* (new 'static 'boxed-array :type uint32 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0))
+(define *smoke-seen-n* 0)
+
+(defun smoke-nav-meshes ()
+  "Print the nav meshes the live guards walk on, with their nav-control use and ceiling."
+  (set! *smoke-seen-n* 0)
+  (iterate-process-tree
+    *active-pool*
+    (lambda ((p process))
+      (when (and (or (= (-> p type symbol) 'crimson-blue-guard) (= (-> p type symbol) 'crimson-guard))
+                 (not (focus-test? (the-as process-focusable p) inactive))
+                 )
+        (let ((ne (the-as nav-enemy p)))
+          (when (and (nonzero? (-> ne nav)) (-> ne nav) (-> ne nav state mesh))
+            (let ((m (-> ne nav state mesh))
+                  (new? #t)
+                  )
+              (dotimes (j *smoke-seen-n*)
+                (if (= (-> *smoke-seen-meshes* j) (the-as uint m))
+                    (set! new? #f)
+                    )
+                )
+              (when (and new? (< *smoke-seen-n* 16))
+                (set! (-> *smoke-seen-meshes* *smoke-seen-n*) (the-as uint m))
+                (+! *smoke-seen-n* 1)
+                (format 0 "SMOKE nav-mesh ~A users ~D of ~D~%" m (-> m nav-control-count) (-> m max-nav-control-count))
+                )
+              )
+            )
+          )
+        )
+      )
+    *null-kernel-context*
+    )
+  (none)
+  )
+
+(defun smoke-goto-war-zone ()
+  "Warp to the Industrial section, the default war zone (the city loads in the next seconds)."
+  (start 'play (get-continue-by-name *game-info* "ctyinda-start"))
+  0
+  (none)
+  )
+
+(defun smoke-jak-face ((g process-drawable))
+  "Turn Jak toward g (what target's vector-turn-to does)."
+  (when (and g *target*)
+    (let ((dir (vector-! (new 'stack-no-clear 'vector) (-> g root trans) (target-pos 0))))
+      (set! (-> dir y) 0.0)
+      (when (< 409.6 (vector-length dir))
+        (vector-normalize! dir 1.0)
+        (forward-up-nopitch->quaternion (-> *target* control dir-targ) dir *up-vector*)
+        (set-quaternion! (-> *target* control) (-> *target* control dir-targ))
+        )
+      )
+    )
+  (none)
+  )
+
+(defun smoke-jak-near ((g process-drawable))
+  "Film guard g from Jak's camera: Jak 7 m from g on the side he comes from, facing it, the
+camera snapped behind him. (Giving the camera to the guard itself crashed the game a few
+seconds later, 2026-12-02.)"
+  (when (and g *target*)
+    (let ((pos (new 'stack-no-clear 'vector)))
+      (vector-! pos (target-pos 0) (-> g root trans))
+      (set! (-> pos y) 0.0)
+      (vector-normalize! pos (meters 7))
+      (vector+! pos pos (-> g root trans))
+      (move-to-point! (-> *target* control) pos)
+      )
+    (smoke-jak-face g)
+    (send-event *camera* 'teleport)
+    )
+  (none)
+  )
+
+;; The filming helpers are macros: the scenario's thread saves at most 256 bytes of stack when it
+;; suspends, so nothing that waits is called deeper than smoke-test-code itself.
+;; The filmed guard and the dying one, as handles: a process pointer kept across a wait goes stale
+;; when the guard's dead-pool heap compacts (the game crashed reading one, 2026-12-02). Resolve them
+;; after each wait. They live in a structure: a symbol's value is 32 bits and loses a handle's pid.
+(deftype smoke-handles (structure)
+  ((film    handle)
+   (victim  handle)
+   )
+  )
+
+(define *smoke-handles* (new 'static 'smoke-handles))
+
+(defmacro smoke-film-guard ()
+  "The filmed guard, or #f."
+  `(the-as process-drawable (handle->process (-> *smoke-handles* film)))
+  )
+
+(defmacro smoke-follow-and-film (g clip secs)
+  "Film guard g (a process found this frame) secs seconds as clip from Jak's camera, Jak 7 m away
+turning to keep facing it. g stays the filmed guard (*smoke-handles* film)."
+  `(begin
+     (set! (-> *smoke-handles* film) (process->handle ,g))
+     (when (smoke-film-guard)
+       (smoke-jak-near (smoke-film-guard))
+       (smoke-wait 1.5)
+       (smoke-rec-start ,clip)
+       (let ((t0 (current-time)))
+         (until (time-elapsed? t0 (seconds ,secs))
+           (smoke-jak-face (smoke-film-guard))
+           (smoke-rec-frame)
+           (smoke-keep-jak-alive)
+           (suspend)
+           )
+         )
+       (smoke-rec-stop)
+       )
+     )
+  )
+
+;; smoke-kill-and-film's state, kept out of its frame: a process's main thread saves at most 256
+;; bytes of stack when it suspends.
+(define *smoke-msg* (new 'static 'event-message-block))
+(define *smoke-dead?* #f)
+(define *smoke-start?* #f)
+(define *smoke-timer?* #f)
+(define *smoke-hidden?* #f)
+(define *smoke-pooled?* #f)
+
+(defun smoke-death-watch ()
+  "Once a frame while a victim dies: note what its death went through."
+  (let ((p (the-as enemy (handle->process (-> *smoke-handles* victim)))))
+    (when p
+      (if (focus-test? p dead)
+          (set! *smoke-dead?* #t)
+          )
+      (if (logtest? (enemy-flag death-start) (-> p enemy-flags))
+          (set! *smoke-start?* #t)
+          )
+      (if (nonzero? (-> p draw death-timer))
+          (set! *smoke-timer?* #t)
+          )
+      (if (logtest? (-> p draw status) (draw-control-status no-draw))
+          (set! *smoke-hidden?* #t)
+          )
+      (if (focus-test? p inactive)
+          (set! *smoke-pooled?* #t)
+          )
+      )
+    )
+  (none)
+  )
+
+(defun smoke-kill ((g process-drawable) (shot? symbol))
+  "Kill g: 'instant-death (shot? #f: the standing collapse) or a killing blow sent as Jak's
+(shot? #t: knocked down, as a shot in the war)."
+  (cond
+    (shot?
+     (set! (-> *smoke-msg* from) (process->ppointer *target*))
+     (set! (-> *smoke-msg* num-params) 2)
+     (set! (-> *smoke-msg* message) 'attack)
+     (set! (-> *smoke-msg* param 0) (the-as uint #f))
+     (set! (-> *smoke-msg* param 1)
+           (the-as uint (static-attack-info ((id (new-attack-id)) (mode 'eco-red) (damage 100.0))))
+           )
+     (send-event-function g *smoke-msg*)
+     )
+    (else
+     (send-event g 'instant-death)
+     )
+    )
+  (none)
+  )
+
+(defmacro smoke-kill-and-film (g tag shot?)
+  "Film guard g's death from Jak's camera (smoke-jak-near), then smoke-kill. Reports what the death went through in
+5 s: dead, death-start, a stock death-timer (the generic renderer's effect), hidden mesh, back in
+its pool (inactive)."
+  `(begin
+     (set! (-> *smoke-handles* film) (process->handle ,g))
+     (when (smoke-film-guard)
+       (set! (-> *smoke-handles* victim) (-> *smoke-handles* film))
+       (set! *smoke-dead?* #f)
+       (set! *smoke-start?* #f)
+       (set! *smoke-timer?* #f)
+       (set! *smoke-hidden?* #f)
+       (set! *smoke-pooled?* #f)
+       (smoke-jak-near (smoke-film-guard))
+       (smoke-wait 1.5)
+       (smoke-rec-start ,tag)
+       (smoke-wait 0.5)
+       (if (smoke-film-guard)
+           (smoke-kill (smoke-film-guard) ,shot?)
+           )
+       (let ((t0 (current-time)))
+         (until (time-elapsed? t0 (seconds 5))
+           (smoke-death-watch)
+           (smoke-rec-frame)
+           (smoke-keep-jak-alive)
+           (suspend)
+           )
+         )
+       (smoke-rec-stop)
+       (format 0 "SMOKE death ~S dead ~A death-start ~A death-timer ~A hidden ~A pooled ~A~%"
+               ,tag *smoke-dead?* *smoke-start?* *smoke-timer?* *smoke-hidden?* *smoke-pooled?*)
+       )
+     )
+  )
+
+;; ----------------------------------------------------------------------------
+;; The scenarios
+;; ----------------------------------------------------------------------------
+
+(defbehavior smoke-test-code process ()
+  ;; run under the pause and START menus too, on the real clock
+  (process-mask-clear! (-> self mask) pause menu progress)
+  (set! (-> self clock) (-> *display* real-clock))
+  (format 0 "SMOKE start scenario ~D~%" SMOKE_SCENARIO)
+  ;; a debug boot loads save slot 1: wait for Jak, then for the level around him
+  (let ((t0 (current-time)))
+    (until (and *target* (time-elapsed? t0 (seconds 8)))
+      (suspend)
+      )
+    )
+  (smoke-goto-war-zone)
+  (smoke-wait 25)
+  (case SMOKE_SCENARIO
+    ((1)
+     ;; T1 non-regression: City Insurrection off, Industrial section is stock Jak 2
+     (smoke-guard-pools)
+     (smoke-check "City Insurrection is off by default" (not *mod-city-insurrection?*))
+     (smoke-check "no blue guard exists with the mod off" (zero? (mod-city-count-total-blue)))
+     (smoke-shot "t1-mod-off")
+     (smoke-wait 1)
+     (smoke-check "a red guard is near Jak" (the-as symbol (smoke-guard #f (meters 250))))
+     (smoke-follow-and-film (smoke-guard #f (meters 250)) "t1-red-walk" 4.0)
+     (smoke-kill-and-film (smoke-film-guard) "t1-red-death" #f)
+     )
+    ((2)
+     ;; T2: blue guards play the red guard's clips
+     (mod-crimson-blueguard-insurrection-toggle-enable)
+     (smoke-wait 30)
+     (smoke-guard-pools)
+     (smoke-check "City Insurrection is on" *mod-city-insurrection?*)
+     (let ((blue (smoke-guard #t (meters 250)))
+           (red (smoke-guard #f (meters 250)))
+           )
+       (smoke-check "a blue guard is near Jak" (the-as symbol blue))
+       (smoke-check "a red guard is near Jak" (the-as symbol red))
+       (when (and blue red)
+         (format 0 "SMOKE blue art group ~A red art group ~A~%"
+                 (-> blue draw art-group name) (-> red draw art-group name))
+         (smoke-check "blue guard's clips come from the red guard's art group"
+                      (= (-> blue draw art-group) (-> red draw art-group)))
+         (smoke-check "blue guard plays a clip of crimson-guard-ag" (smoke-clip-in-ag? blue (-> red draw art-group)))
+         (smoke-check "blue guard has an effect-control asking it first (ecf0)"
+                      (the-as symbol (and (-> blue skel effect) (logtest? (-> blue skel effect flags) (effect-control-flag ecf0)))))
+         (smoke-check "blue guard keeps its own blue mesh" (!= (-> blue draw jgeo) (-> red draw jgeo)))
+         )
+       )
+     (smoke-shot "t2-war")
+     (smoke-wait 1)
+     (smoke-follow-and-film (smoke-guard #t (meters 250)) "t2-blue-moves" 8.0)
+     (smoke-follow-and-film (smoke-guard #f (meters 250)) "t2-red-moves" 8.0)
+     )
+    ((3)
+     ;; T3: blue guards die like red guards (standing collapse and knocked-down shot death)
+     (mod-crimson-blueguard-insurrection-toggle-enable)
+     (smoke-wait 25)
+     (smoke-kill-and-film (smoke-guard #t (meters 250)) "t3-blue-death" #f)
+     (smoke-kill-and-film (smoke-guard #t (meters 250)) "t3-blue-shot-death" #t)
+     (smoke-kill-and-film (smoke-guard #f (meters 250)) "t3-red-death" #f)
+     (smoke-kill-and-film (smoke-guard #f (meters 250)) "t3-red-shot-death" #t)
+     (smoke-wait 2)
+     (smoke-check "the game survived four guard deaths" #t)
+     )
+    ((4 5)
+     ;; T4: the war's head count and its stability over four minutes, at the mod's pool sizes.
+     ;; Scenario 5: the same at other sizes (SMOKE_POOL6 + SMOKE_POOL4), to find the stable head
+     ;; count (12 + 10, the former sizes, ran 4 minutes on 2026-12-02).
+     (when (= SMOKE_SCENARIO 5)
+       (set! *mod-city-war-pool6-count* SMOKE_POOL6)
+       (set! *mod-city-war-pool4-count* SMOKE_POOL4)
+       )
+     (mod-crimson-blueguard-insurrection-toggle-enable)
+     (let ((most 0))
+       (dotimes (i 12)
+         (smoke-wait 20)
+         (smoke-guard-pools)
+         (set! most (max most (+ (mod-city-count-active-blue) (mod-city-count-active-red))))
+         (when (= i 2)
+           (smoke-nav-meshes)
+           (smoke-shot "t4-war")
+           (smoke-wait 1)
+           (smoke-rec-start "t4-war")
+           (smoke-wait 8)
+           (smoke-rec-stop)
+           )
+         )
+       (format 0 "SMOKE most guards active at once ~D (pools ~D + ~D)~%" most
+               *mod-city-war-pool6-count* *mod-city-war-pool4-count*)
+       (smoke-check "the war ran four minutes" #t)
+       (smoke-check "both factions are still in the war"
+                    (and (> (mod-city-count-total-blue) 0) (> (mod-city-count-total-red) 0)))
+       (smoke-shot "t4-war-end")
+       (smoke-wait 1)
+       )
+     )
+    )
+  (format 0 "SMOKE DONE~%")
+  (loop
+    (suspend)
+    )
+  )
+
+(process-spawn-function process smoke-test-code :name "smoke-test")

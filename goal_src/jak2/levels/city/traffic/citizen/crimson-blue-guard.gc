@@ -13,20 +13,20 @@
 ;;   Joint 15: "dirblast" (forward direction vector from gun barrel)
 ;;   This guarantees gunshots and taser lightning fire exactly from the muzzle.
 ;;
-;; - Animation Alignment:
+;; - Animations: the red guard's own.
 ;;   Built with :native-header #t, padding slots 2 & 3 so animation slots 4..43 align 1:1
-;;   with crimson-guard-ag.
+;;   with crimson-guard-ag. Right after its skeleton is set up, the guard's draw takes the stock
+;;   crimson-guard-ag as the art group its clips are looked up in (crimson-blue-guard-wear-red-clips):
+;;   every state plays the red guard's clips at the red guard's pace, with their effect frames
+;;   (footsteps, the death clip's 'event-death); its blue mesh stays.
 ;;
-;; - Death Animation & Dissolution (inspired by yakow_killable):
-;;   Because custom actors built via build-actor use dummy merc-ctrl geometry, setting death-timer
-;;   would invoke Generic Merc C++ routines that access uninitialized fragment memory and crash.
-;;   Instead, die state directly replicates the death dissolution behavior:
-;;   1. Plays the "enemy-fizz" sound.
-;;   2. Spawns the authentic purple death particles (*part-id-table* 73) via merc-death-spawn /
-;;      sp-launch-particles-death across the guard's 38 bones over 1 second (~60 frames).
-;;   3. Hides the mesh after 5 frames (draw-control-status no-draw) so it dissolves into purple mist.
-;;   4. For knockdown death, knocked-fatal? prevents re-playing die-anim so the guard dissolves
-;;      directly on the ground just like the native crimson-guard.
+;; - Death: the red guard's own, through the stock die / knocked / die-falling states.
+;;   Only the effect differs: the stock 'death-default sets the draw's death-timer, which sends
+;;   the mesh to the generic renderer, and a build-actor model's merc-ctrl is a dummy that
+;;   crashes it (exit status 5). The guard's effect-control asks the guard first (ecf0, the
+;;   stock citizen-enemy hook), and the guard answers 'death-default with the same cloud made by
+;;   hand: "enemy-fizz", 'death-start, purple sparks (part 73) over the body for the effect's
+;;   15 frames, the mesh hidden from the 4th, then 'death-end (crimson-blue-guard-death-cloud).
 ;;
 ;; - Faction & Behavior:
 ;;   Inherited from crimson-guard, with passive alert handling toward Jak:
@@ -36,12 +36,10 @@
 
 
 (define-extern merc-death-spawn (function int vector vector none))
-(define-extern sp-launch-particles-death (function sparticle-system sparticle-launcher vector none))
 (define-extern citizen-spawn (function process type traffic-object-spawn-params process-drawable))
 
 (deftype crimson-blue-guard (crimson-guard)
-  ((knocked-fatal?  symbol)
-   (squad-count     int8)
+  ((squad-count     int8)
    (squad-index     int8)
    (squad-leader    handle)
    (squad-members   handle  3)
@@ -63,13 +61,59 @@
               :origin-joint-index 3
               )
 
+(defun crimson-blue-guard-wear-red-clips ((this crimson-blue-guard))
+  "Called by init-enemy! right after initialize-skeleton: the blue guard plays the red guard's
+   clips. Its draw takes crimson-guard-ag, found in the guard's own level (every DGO that carries
+   crimson-blue-guard-ag carries crimson-guard-ag), as the art group its clips are looked up in,
+   when that art group has the blue model's joint count (both are the stock 38-joint skeleton);
+   its blue meshes (lods, set up from its own art group) stay. The search reads the level's art
+   directory only: load-to-heap-by-name would load the file from disk in a debug boot.
+   It also gets an effect-control, which initialize-skeleton only makes for a model with an
+   effect-name lump (build-actor models have none): without it the clips' effect frames
+   (footsteps, the death clip's 'event-death) never run. ecf0 makes the effect-control ask the
+   guard ('effect-control) before each effect, so the guard can answer 'death-default itself
+   (general-event-handler). Returns nothing. Side effects: the draw-control's art-group, an
+   effect-control on the process heap (init time, before the heap is shrunk)."
+  (let ((dir (-> this level art-group))
+        (red (the-as art-group #f))
+        )
+    (dotimes (i (-> dir string-array length))
+      (if (string= (-> dir string-array i) "crimson-guard")
+          (set! red (-> dir art-group-array i))
+          )
+      )
+    (when (and red
+               (= (-> red type) art-group)
+               (= (-> (the-as art-joint-geo (-> red data 0)) length) (-> this draw jgeo length))
+               )
+      (set! (-> this draw art-group) red)
+      )
+    )
+  (when (not (-> this skel effect))
+    (let ((ec (the-as effect-control ((method-of-type object new) 'process effect-control (the-as int (-> effect-control size))))))
+      (set! (-> ec process) this)
+      (set! (-> ec flags) (effect-control-flag ecf0))
+      (set! (-> ec last-frame-group) #f)
+      (set! (-> ec last-frame-num) 0.0)
+      (set! (-> ec channel-offset) 0)
+      (set! (-> ec res) #f)
+      (set! (-> ec name) #f)
+      (set! (-> ec param) (the-as uint 0))
+      (set! (-> this skel effect) ec)
+      )
+    )
+  (none)
+  )
+
 (defmethod init-enemy! ((this crimson-blue-guard))
-  "Identical to crimson-guard's init-enemy!, except it binds skel-crimson-blue-guard."
+  "Identical to crimson-guard's init-enemy!, except it binds skel-crimson-blue-guard, then plays the
+   red guard's clips (crimson-blue-guard-wear-red-clips)."
   (initialize-skeleton
     this
     (the-as skeleton-group (art-group-get-by-name *level* "skel-crimson-blue-guard" (the-as (pointer uint32) #f)))
     (the-as pair 0)
     )
+  (crimson-blue-guard-wear-red-clips this)
   (set! (-> this joint) (new 'process 'joint-mod (joint-mod-mode joint-set*-world) this 4))
   (set! (-> this info) *crimson-guard-global-info*)
   (init-enemy-behaviour-and-stats! this *crimson-guard-nav-enemy-info*)
@@ -93,7 +137,6 @@
   (set! (-> this water-anim) -1)
   (set! (-> this minimap) #f)
   (set! (-> this hit-points) 8)
-  (set! (-> this knocked-fatal?) #f)
   (set! (-> this squad-count) 1)
   (set! (-> this squad-index) 0)
   (set! (-> this squad-leader) (process->handle this))
@@ -195,89 +238,70 @@
     )
   )
 
-(defbehavior crimson-blue-guard-dissolve-sequence crimson-blue-guard ()
-  "Plays the fizz sound and emits purple death particles (preset 73) across the skeleton
-   over 1 second (matching the yakow_killable pattern), while dissolving the body mesh."
-  (sound-play "enemy-fizz")
-  (let ((node-cnt (-> self node-list length))
+;; Sparks launched each frame of the death cloud. The stock effect launches one by every 10th to
+;; 19th vertex of the mesh each frame (generic-merc-death, mips2c generic_merc.cpp); this is the
+;; count made by hand around the joints, tuned against a red guard's death side by side. REPL-tunable.
+(define *crimson-blue-guard-death-sparks* 152)
+
+(defbehavior crimson-blue-guard-death-cloud process ()
+  "The code of the small child process a dying blue guard spawns (crimson-blue-guard-start-death):
+   the stock death-default effect (merc-death.gc: 75 ticks, mesh drawn for 4 frames, part 73)
+   made by hand. For as many frames as the stock effect lasts (its timer over the display's
+   time factor, at least 2), launches *crimson-blue-guard-death-sparks* purple sparks at random
+   joints of the guard, each scattered by up to 30 cm, hides the guard's mesh from the 4th frame,
+   then sends it 'death-end, as the foreground does when a death-timer runs out. The guard's
+   die states wait for their children before cleanup-for-death, so the cloud always ends.
+   Stops early if the guard is no longer dying (pooled again). The guard is looked up from the
+   parent pointer after each suspend: its process heap can be compacted meanwhile, which moves it.
+   Returns nothing."
+  (let ((guard (the-as crimson-blue-guard (ppointer->process (-> self parent))))
         (pos (new 'stack-no-clear 'vector))
-        (zero-vec (new 'static 'vector)))
-    (dotimes (frame 60)
-      ;; After 5 frames (~0.08s), hide the body mesh so it has dissolved into purple mist
-      (when (= frame 5)
-        (logior! (-> self draw status) (draw-control-status no-draw))
+        (frames (max 2 (the int (/ (the float (-> death-default timer)) (-> *display* time-factor)))))
+        (frame 0)
         )
-      ;; Emit 8 purple death sparks each frame across random joints with spatial jitter
-      (dotimes (j 8)
-        (let ((joint-idx (rand-vu-int-count node-cnt)))
-          (vector<-cspace! pos (-> self node-list data joint-idx))
-          (+! (-> pos x) (rnd-float-range self -819.2 819.2))
-          (+! (-> pos y) (rnd-float-range self -819.2 819.2))
-          (+! (-> pos z) (rnd-float-range self -819.2 819.2))
-          (merc-death-spawn 73 pos zero-vec)
+    (while (and (< frame frames) guard (focus-test? guard dead))
+      (if (= frame 4)
+          (logior! (-> guard draw status) (draw-control-status no-draw))
+          )
+      (let ((joints (-> guard node-list length)))
+        (dotimes (i *crimson-blue-guard-death-sparks*)
+          (vector<-cspace! pos (-> guard node-list data (rand-vu-int-count joints)))
+          (+! (-> pos x) (rand-vu-float-range -1228.8 1228.8))
+          (+! (-> pos y) (rand-vu-float-range -1228.8 1228.8))
+          (+! (-> pos z) (rand-vu-float-range -1228.8 1228.8))
+          (merc-death-spawn (the-as int (-> death-default effect)) pos pos)
           )
         )
       (suspend)
+      (set! guard (the-as crimson-blue-guard (ppointer->process (-> self parent))))
+      (+! frame 1)
       )
+    (if (and (= frame frames) guard (focus-test? guard dead))
+        (send-event guard 'death-end)
+        )
     )
-  (send-event self 'death-end)
-  (while (-> self child)
-    (suspend)
-    )
-  (cleanup-for-death self)
   (none)
   )
 
-(defstate die (crimson-blue-guard)
-  :virtual #t
-  :event enemy-event-handler
-  :enter (behavior ()
-    (when (-> self minimap)
-      (logior! (-> self minimap flags) (minimap-flag fade-out))
-      (set! (-> self minimap) #f)
-      )
-    (dying self)
-    (let ((v1-3 (-> self root root-prim)))
-      (set! (-> v1-3 prim-core collide-as) (collide-spec))
-      (set! (-> v1-3 prim-core collide-with) (collide-spec))
-      )
-    0
-    (set-time! (-> self state-time))
-    (set! (-> self hit-points) 0)
-    (enemy-method-103 self)
-    ;; Notify remaining squad members so they can promote a new leader or update state
-    (when (> (-> self squad-count) 1)
-      (dotimes (i (-> self squad-count))
-        (let ((mh (-> self squad-members i)))
-          (when (and (!= mh (process->handle self)) (handle->process mh))
-            (send-event (handle->process mh) 'squad-member-died (process->handle self))
-            )
-          )
+(defun crimson-blue-guard-start-death ((this crimson-blue-guard))
+  "Called by general-event-handler when the guard's effect-control is about to run 'death-default
+   (the death clip's 'event-death, through crimson-guard's handler): what the stock death-info
+   branch of do-effect does (effect-control.gc), without the death-timer. Runs once, only for a
+   guard already dying (effect-control-flag ecf1, set by dying, the stock condition). Plays
+   death-default's sound, sends 'death-start (enemy: the death-start flag, the pickup drop, the
+   parent's 'child-die) and spawns the cloud (crimson-blue-guard-death-cloud) as its child; with
+   no process left for it, the guard just vanishes ('death-end). Returns #t: the stock effect is
+   skipped."
+  (when (and (logtest? (-> this skel effect flags) (effect-control-flag ecf1))
+             (not (logtest? (enemy-flag death-start) (-> this enemy-flags)))
+             )
+    (sound-play "enemy-fizz" :position (-> this root trans))
+    (send-event this 'death-start death-default)
+    (if (not (process-spawn-function process crimson-blue-guard-death-cloud :to this))
+        (send-event this 'death-end)
         )
-      (set! (-> self squad-count) 1)
-      (set! (-> self squad-leader) (the-as handle #f))
-      )
     )
-  :code (behavior ()
-    ;; If the guard died while standing, play the standing death collapse animation first.
-    ;; If the guard was knocked down, knocked-fatal? is #t so he stays lying on the ground.
-    (when (not (-> self knocked-fatal?))
-      (ja-channel-push! 1 (seconds 0.075))
-      (let ((f30-0 (rnd-float-range self 0.8 1.2)))
-        (ja-no-eval :group! (-> self draw art-group data (-> self enemy-info die-anim))
-                    :num! (seek! max f30-0)
-                    :frame-num 0.0
-                    )
-        (until (ja-done? 0)
-          (suspend)
-          (ja :num! (seek! max f30-0))
-          )
-        )
-      )
-    ;; Run the purple dissolution sequence (inspired by yakow_killable)
-    (crimson-blue-guard-dissolve-sequence)
-    )
-  :post enemy-simple-post
+  #t
   )
 
 (defun crimson-blue-guard-friendly-attacker? ((this crimson-blue-guard) (attacker process))
@@ -435,9 +459,20 @@
      ;; Blue guards never participate in city alerts and only fight in self/squad defense.
      #f
      )
-    (('event-death)
-     ;; Event death is safely handled by the die state sequence.
-     #f
+    (('effect-control)
+     ;; Asked by the guard's effect-control before each effect (ecf0, crimson-blue-guard-wear-red-clips).
+     ;; 'death-default (sent by crimson-guard's 'event-death case, from the death clips) would set
+     ;; the death-timer that crashes the generic renderer on this build-actor model: the guard
+     ;; makes the same cloud itself and returns #t, which skips the stock effect. Every other
+     ;; effect (footsteps...) gets #f and runs stock.
+     (case (-> arg3 param 0)
+       (('death-default)
+        (crimson-blue-guard-start-death this)
+        )
+       (else
+         #f
+         )
+       )
      )
     (else
       ((method-of-type crimson-guard general-event-handler) this arg0 arg1 arg2 arg3)
@@ -885,15 +920,6 @@
     (citizen-method-200 self)
     (nav-enemy-method-176 self)
     )
-  )
-
-(defmethod enemy-method-78 ((this crimson-blue-guard) (arg0 enemy-knocked-info))
-  "Handles fatal knockdown: records knocked-fatal? so the guard stays on the ground,
-   and delegates to crimson-guard to play the knocked-land animation without setting death-start."
-  (when (<= (-> this hit-points) 0)
-    (set! (-> this knocked-fatal?) #t)
-    )
-  ((method-of-type crimson-guard enemy-method-78) this arg0)
   )
 
 (defun crimson-blue-guard-attack-guards ((this crimson-blue-guard))

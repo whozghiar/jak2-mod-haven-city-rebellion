@@ -1,0 +1,28 @@
+# Haven City Rebellion: test notebook
+
+The in-game smoke tests of Haven City Rebellion: what each one checks and its last result. The
+scenarios live in [`haven-city-rebellion_smoke.gc`](haven-city-rebellion_smoke.gc), one numbered
+scenario per test; the `smoke-tests` skill explains how to run them. Every scenario warps Jak to
+the Industrial section (`ctyinda-start`, the default war zone) and waits 25 s for the city.
+
+## Run a test
+
+```bash
+task set-game-jak2
+python scripts/modding/smoke_test.py install jak2 docs/modding/current_mod/haven-city-rebellion_smoke.gc --scenario <n>
+task compile-check
+python scripts/modding/smoke_test.py run jak2 <test-id> --timeout 420
+python scripts/modding/smoke_test.py remove jak2
+```
+
+The GIFs are joined from the run's `smoke-rec-<clip>-<n>.png` frames (one every 3 game frames,
+50 ms each).
+
+## Tests
+
+| ID | Checks | Scenario | Boot | Pass when | Last result |
+|---|---|---|---|---|---|
+| T1 | Non-regression: with City Insurrection off (the default) the Industrial section is stock: no blue guard, and a red guard dies through the stock `death-default` effect (the generic renderer's `death-timer`) | 1 | debug | `SMOKE PASS` lines, `SMOKE death t1-red-death ... death-timer #t` | 2026-12-02 PASS: no blue guard, red guard 5 active of 10, death `dead #t death-start #t death-timer #t hidden #t pooled #t`, `smoke-t1-mod-off.png`, `t1-red-death.gif` |
+| T2 | Blue guards play the red guard's clips: the blue guard's draw art group is the red guard's (`crimson-guard-ag`), its current clip one of it, an effect-control with `ecf0`, its own blue mesh; filmed moving next to a red guard | 2 | debug | the five `SMOKE PASS` lines | 2026-12-02 PASS (60-guard war, blue 13 / red 26 active): five PASS lines, `smoke-t2-war.png`, `t2-blue-moves.gif`, `t2-red-moves.gif` |
+| T3 | Blue guards die like red guards: standing collapse (`'instant-death`) and knocked-down shot death of two blue and two red guards in the war; a blue death goes dead, `death-start`, mesh hidden, back to its pool, with no `death-timer` (the generic renderer's crash) | 3 | debug | `SMOKE death t3-blue-* ... death-start #t death-timer #f hidden #t`, `SMOKE PASS the game survived four guard deaths` | 2026-12-02 PASS: blue `dead #t death-start #t death-timer #f hidden #t`, red `death-timer #t`; `t3-blue-shot-death.gif`, `t3-red-death.gif`. Earlier runs the same day: one crash right after `Load music danger9` as the war started (see T4), one crash of the scenario's own `spawn-crimson-blue-guard-debug` ("citizen has no branch in active enter state"), no longer used |
+| T4 | The war's head count holds 4 minutes: pools 30 + 30, both factions still fighting at the end | 4 (5 with other sizes) | debug | `SMOKE PASS the war ran four minutes`, `SMOKE most guards active at once` | 2026-12-02 PASS through scenario 5 at 30 + 30 (the shipped sizes): 41 fighting at once, nav mesh 51 of 128, `t4-war.gif`, `smoke-t4-war.png`. Scenario 5 at 12 + 10: PASS, 22 at once. At 40 + 40 (scenario 2, twice): FAIL, crash within 40 s of war |
