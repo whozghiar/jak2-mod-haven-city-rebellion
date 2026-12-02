@@ -42,7 +42,7 @@ Adds the **Blue Crimson Guard** as its own standalone entity (`crimson-blue-guar
   | Red guard | Blue guard |
   |---|---|
   | ![Red guard death](docs/img/mod/red-guard-death.gif) | ![Blue guard death](docs/img/mod/blue-guard-death.gif) |
-- **Jak 3's Freedom League voices:** In the war, blue guards speak the lines of Jak 3's blue Freedom League guards (battle cries, hits, chatter, victories: 109 lines), and the guards' lines alternate between a blue guard and a red guard, at the stock pace. The lines come from **your own Jak 3 disc**: the mod needs Jak 3 installed in the OpenGOAL Launcher, and copies Jak 3's English voice file at install (about 385 MB). The lines are in English whatever the game's language.
+- **Jak 3's Freedom League voices (optional):** In the war, the guards' lines alternate between a blue guard and a red guard, at the stock pace. If Jak 3 is installed in the OpenGOAL Launcher, blue guards speak the lines of Jak 3's blue Freedom League guards (battle cries, hits, chatter, victories: 109 lines), copied from **your own Jak 3 disc** at install (its English voice file, about 385 MB; English whatever the game's language). Without Jak 3 the mod installs all the same and blue guards speak Jak 2's guard lines.
 - **Independent Faction Logic:** Passive towards Jak by default; does not join general police alerts against him. Defends itself without raising the city-wide alarm.
 
 ### ⚔️ City Insurrection Mode
@@ -108,8 +108,10 @@ task build-release-game
 
 ### 3. Models and Voices from Your Discs
 The mod ships no game file: the blue guard model is made from your own Jak 2 disc, and the Jak 3
-voices are copied from your Jak 3 disc (both games must be extracted in `iso_data/`). The OpenGOAL
-Launcher does this at install. In a development clone, once (or after `models.jsonc` changes):
+voices are copied from your Jak 3 disc when you have it (Jak 3 is optional). The OpenGOAL Launcher
+does this at install. In a development clone (games extracted in `iso_data/`), once, or after
+`models.jsonc` changes or Jak 3's files come or go (then compile with
+`(make-group "iso" :force #t)`):
 ```bash
 task modding-models -- --game jak2
 task extract

@@ -162,19 +162,28 @@ matched a red guard's cloud in the side-by-side GIFs of smoke test T3.
 In City Insurrection's war, blue guards speak Jak 3's Freedom League guard lines (`grds###a`/`b`,
 both voices, 109 lines) and the guard channel alternates between the factions.
 
-- **The files, from the player's disc.** `custom_assets/jak2/models/models.jsonc` lists Jak 3's
-  `VAG/VAGDIR.AYB` and `VAG/VAGWAD.ENG` under `files`; `mod_models` (`task modding-models`, and
-  the extractor at a launcher install, which then requires Jak 3) copies them to
-  `custom_assets/jak2/voices/jak3/` (gitignored). Nothing of Jak 3 is committed.
+- **The files, from the player's disc, when Jak 3 is there.** `custom_assets/jak2/models/models.jsonc`
+  lists Jak 3's `VAG/VAGDIR.AYB` and `VAG/VAGWAD.ENG` under `files`, and Jak 3 under
+  `optional_games` (not `games`): the extractor passes Jak 3's disc to `mod_models` only when it
+  finds it (`run_mod_models`, `decompiler/extractor/main.cpp`), and `mod_models` skips a file of an
+  optional game whose disc is missing. Without Jak 3 the install goes on (before, `games` stopped it
+  with error 4060). The copies land in `custom_assets/jak2/voices/jak3/` (gitignored). Nothing of
+  Jak 3 is committed.
 - **The pack, at build.** `game.gp`'s `pack-jak3-vags` step (goalc, `goalc/make/Tools.cpp`) runs
   when those files exist (GOOS `file-exists?`, `common/goos/Interpreter.cpp`): it reads Jak 3's
   directory (64-bit entries: 42-bit name, stereo and international bits, rate index, 32 KB page)
   and writes the lines into a Jak 2 directory, `VAGDIRM.AYB` (count, then 8 characters, 2048-byte
-  sector, flags), and wads `VAGWADM.<language>`, the English lines in all seven.
+  sector, flags), and wads `VAGWADM.<language>`, the English lines in all seven. A Jak 3 line
+  ends with an end frame (ADPCM flag 1) and a closing frame (flag 7), Jak 2's lines with neither:
+  Jak 2's overlord ends a stream by its size, and the end flag stopped the voice first, so the
+  line never finished and held the guard voice channel (no guard spoke again in that run). The
+  tool drops the closing frame and clears the end flags (`strip_jak3_vag_end`).
 - **The overlord.** Jak 2's `VAGDIR.AYB` is full (2728 entries, `VAG_COUNT`), so the lines go in a
   second directory: `game/overlord/jak2/iso.cpp` loads `VAGDIRM.AYB` when it exists,
   `FindVAGFile` searches it after the stock one, and `iso_api.cpp` opens `VAGWADM` for its
-  entries (`IsModVagEntry`). Jak 3's lines are VAG files like Jak 2's (header with sample rate).
+  entries (`IsModVagEntry`); it looks the directory up only when the file is there (`FS_Exists`,
+  `game/overlord/common/fake_iso.cpp`), since the lookup logs a missing name. Jak 3's lines are VAG
+  files like Jak 2's (header with sample rate).
 - **The speech.** `pc/features/crimson-blueguard-speech.gc` (GAME, since speech runs in every
   level) takes every guard request through a hook at the top of `speech-channel-method-9`
   (`speech.gc`): with `*mod-city-insurrection?*` `#t`, a blue guard asks for a blue copy of its
@@ -194,7 +203,10 @@ both voices, 109 lines) and the guard channel alternates between the factions.
 | 10 | enemy killed | `guard-battle-victory` |
 | 11, 14 | hit, bumped | `guard-hit` |
 
-Without Jak 3's files the step is skipped and a blue guard's line finds no file: it stays silent.
+Without Jak 3's files the step is skipped, and `BLUE_GUARD_JAK3_LINES` (the same test, made
+when `crimson-blueguard-speech.gc` compiles) is `#f`: blue guards then ask for Jak 2's own guard
+types, and the factions still alternate. An install compiles after `mod_models` ran; in a clone,
+compile with `:force` after Jak 3's files come or go.
 
 ## 4. Getting it into the world
 

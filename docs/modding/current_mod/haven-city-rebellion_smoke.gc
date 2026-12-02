@@ -563,8 +563,18 @@ red guard), its speech type and its name, and count them: blue lines, blue lines
        )
      (format 0 "SMOKE lines blue ~D (Jak 3 ~D) red ~D switches ~D~%"
              *smoke-lines-blue* *smoke-lines-blue-jak3* *smoke-lines-red* *smoke-lines-switch*)
-     (smoke-check "blue guards spoke Jak 3 lines" (> *smoke-lines-blue-jak3* 0))
-     (smoke-check "every blue line is a Jak 3 line" (= *smoke-lines-blue-jak3* *smoke-lines-blue*))
+     ;; Jak 3's lines only when the build packed them (BLUE_GUARD_JAK3_LINES, crimson-blueguard-speech.gc)
+     (format 0 "SMOKE build with Jak 3 lines ~A~%" BLUE_GUARD_JAK3_LINES)
+     (cond
+       (BLUE_GUARD_JAK3_LINES
+        (smoke-check "blue guards spoke Jak 3 lines" (> *smoke-lines-blue-jak3* 0))
+        (smoke-check "every blue line is a Jak 3 line" (= *smoke-lines-blue-jak3* *smoke-lines-blue*))
+        )
+       (else
+        (smoke-check "blue guards spoke (Jak 2 lines)" (> *smoke-lines-blue* 0))
+        (smoke-check "no blue line is a Jak 3 line" (zero? *smoke-lines-blue-jak3*))
+        )
+       )
      (smoke-check "red guards still spoke" (> *smoke-lines-red* 0))
      )
     )

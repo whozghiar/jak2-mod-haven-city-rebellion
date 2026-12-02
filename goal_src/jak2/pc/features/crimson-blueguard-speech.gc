@@ -10,8 +10,13 @@
 ;; The lines come from the player's Jak 3 disc: mod_models copies Jak 3's VAGDIR.AYB and
 ;; VAGWAD.ENG (custom_assets/jak2/models/models.jsonc), goalc's pack-jak3-vags packs the lines
 ;; below into VAGDIRM.AYB / VAGWADM.<language> (game.gp), which Jak 2's overlord reads after its
-;; own directory (game/overlord/jak2/iso.cpp). Without them a blue guard's line finds no file and
-;; stays silent.
+;; own directory (game/overlord/jak2/iso.cpp). Jak 3 is optional: without its files (no Jak 3 in
+;; the launcher) the blue guards speak Jak 2's guard lines, the factions still alternating.
+
+;; #t when the build packs Jak 3's lines: the same test as game.gp's pack step, made when this file
+;; compiles (an install compiles after mod_models copied them; in a clone, compile again with
+;; :force after task modding-models adds or removes them).
+(defconstant BLUE_GUARD_JAK3_LINES (#if (file-exists? "custom_assets/jak2/voices/jak3/VAGDIR.AYB") #t #f))
 
 ;; A blue copy of a Jak 2 guard speech type: the Jak 2 type's info (channel, priority, spacing),
 ;; Jak 3's lines of the same meaning (both voices), in a speech table slot no Jak 2 code uses.
@@ -113,10 +118,11 @@ No side effects."
 
 (defun blue-guard-speech-type ((type speech-type))
   "The speech type a blue guard requests instead of type: its blue copy's slot, or type itself when
-the type has no copy or Jak 2's own info for it is not set (then stock). The copy is made again
+the type has no copy, Jak 2's own info for it is not set, or the build has no Jak 3 lines (then
+Jak 2's lines). The copy is made again
 whenever its slot does not hold it (the table is refilled when levels change): Jak 2's info
 copied, Jak 3's lines, random order. Side effects: the copy and *speech-control*'s table slot."
-  (let ((i (blue-guard-speech-index type)))
+  (let ((i (if BLUE_GUARD_JAK3_LINES (blue-guard-speech-index type) -1)))
     (if (< i 0)
         type
         (let ((slot (-> *blue-guard-speech-slot* i))
