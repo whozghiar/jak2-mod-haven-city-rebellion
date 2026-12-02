@@ -18,6 +18,8 @@ The manifest (comments allowed):
   {
     "games": ["jak2", "jak3"],                 // the discs it needs (the extractor checks that
                                                // the player has them)
+    "optional_games": ["jak3"],                // discs used when the player has them: a "files"
+                                               // copy from a missing one is skipped (optional)
     "rips": {"jak2/forresca": "FRA.DGO"},      // each rip folder used below, and its DGO
     "models": {
       "<name>": {
@@ -530,7 +532,9 @@ def run_game(ctx: Context, game: str, check: bool) -> int:
     manifest = read_jsonc(ctx.root / "custom_assets" / game / "models" / "models.jsonc")
     if check:
         wanted = [p for n, e in manifest.get("models", {}).items() for p in model_paths(game, n, e)]
-        wanted += [Path(p) for p in manifest.get("files", {})]
+        optional = set(manifest.get("optional_games", []))
+        wanted += [Path(p) for p, ref in manifest.get("files", {}).items()
+                   if ref.split("/", 1)[0] not in optional]
         bad = [str(p) for p in wanted if not (ctx.root / p).exists()]
         print(f"  {'missing: ' + ', '.join(bad) if bad else 'everything is there'}")
         return 1 if bad else 0
@@ -543,9 +547,13 @@ def run_game(ctx: Context, game: str, check: bool) -> int:
             changed |= write_if_changed(ctx.root / path, data)
         print(f"  {name}: {len(model.json['meshes'][0]['primitives'])} primitives, "
               f"{len(model.json.get('animations', []))} clips" + ("" if changed else " (unchanged)"))
+    optional = set(manifest.get("optional_games", []))
     for dest, ref in manifest.get("files", {}).items():
         src_game, rel = ref.split("/", 1)
         src = ctx.iso(src_game) / rel
+        if not src.exists() and src_game in optional:
+            print(f"  {dest}: skipped, no {src} ({src_game} is optional and not installed)")
+            continue
         if not src.exists():
             sys.exit(f"{dest}: no {src} (the disc of {src_game})")
         changed = write_if_changed(ctx.root / dest, src.read_bytes())
