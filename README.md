@@ -28,7 +28,7 @@ Adds the **Blue Crimson Guard** as its own standalone entity (`crimson-blue-guar
 |---|---|
 | [`whozghiar/jak2-mod-blue-krimzon-guard`](https://github.com/whozghiar/jak2-mod-blue-krimzon-guard) | Blue guards replacing red guards, identical behaviour, optional grenade launcher |
 | [`whozghiar/jak2-mod-peaceful-haven-city`](https://github.com/whozghiar/jak2-mod-peaceful-haven-city) | Neutral blue patrol **squads** — formation nav, mutual defense, friendly-fire immunity |
-| **`whozghiar/jak2-mod-haven-city-rebellion`** *(this mod)* | Full **territorial civil war** — district zoning, autonomous inter-faction combat, 60-guard war zones, artillery grenade launchers, alert-free zones |
+| **`whozghiar/jak2-mod-haven-city-rebellion`** *(this mod)* | Full **territorial civil war** — district zoning, autonomous inter-faction combat, 80-guard war zones, artillery grenade launchers, alert-free zones |
 
 ---
 
@@ -62,10 +62,10 @@ When enabled:
 - **Civilian Evacuation:** Civilians, civilian hovercrafts, and ambient metalheads are automatically purged from the conflict zone to dedicate memory and process slots to the firefight.
 - **Dynamic Faction Balancing (70% Loyalists / 30% Insurgents):** Street-level real-time balancing ensures loyalist forces maintain tactical superiority over the rebel forces.
 
-### 💥 War-Zone Guard Density (60 Guards, about 40 Fighting at Once)
-- **Two Guard Pools Mobilized:** Pool 6 (`crimson-guard-1`) at 30 guards and Pool 4 (`crimson-guard-0`) at 30, nearly three times the former 22. About 40 of them fight at once around Jak; the others wait in their pools and replace the dead. Pool 7 (`crimson-guard-2`) can never spawn in Haven City, so it stays off.
+### 💥 War-Zone Guard Density (80 Guards, about 40 Fighting at Once)
+- **Two Guard Pools Mobilized:** Pool 6 (`crimson-guard-1`) at 40 guards and Pool 4 (`crimson-guard-0`) at 40, nearly four times the former 22. About 40 of them fight at once around Jak; the others wait in their pools and replace the dead. Pool 7 (`crimson-guard-2`) can never spawn in Haven City, so it stays off.
 
-  ![The Industrial section at war, 60 guards](docs/img/mod/war-60-guards.jpg)
+  ![The Industrial section at war](docs/img/mod/war-60-guards.jpg)
 - **Dense Spacing (`inv-density-factor 1.25`):** The engine's own dense preset, spawning combatants 4x denser than vanilla (5.0) across sidewalks and streets.
 - **Continuous Battlefield Reinforcement (`fast-spawn #t`):** War zone losses are replenished in real-time frame-by-frame.
 

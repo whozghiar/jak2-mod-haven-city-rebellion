@@ -230,14 +230,15 @@
 ;; War-zone load tuning. REPL-tunable: (set! *mod-city-war-pool6-count* 16) and walk out of the
 ;; district and back in (or toggle the mod) to re-shape.
 ;;
-;; 30 + 30 (60 guards, about 40 fighting at once) ran 4 minutes of war in smoke test T4; 40 + 40
-;; crashed the game twice within 40 s, 12 + 10 (the former sizes) ran clean. Each pool holds at most
+;; 40 + 40 (80 guards, about 40 fighting at once) ran 4 minutes of war and 10 war starts in a row
+;; (smoke tests T4, T6) once the war scan stopped recursing (crimson-guard-insurrection-scan); the
+;; crashes blamed on the head count before were that recursion. Each pool holds at most
 ;; TRAFFIC_INACTIVE_PER_TYPE (40, traffic-engine-h.gc) pooled guards: a count above it would let
 ;; deactivated guards fall out of the pool while still alive. The two pools share the guard
 ;; tracker's 126 active slots and its int8 count of pooled processes (127), which the citizens'
 ;; pools (45 at most) also use. Pool 7 can never spawn (see mod-city-insurrection-shape-guard-pools).
-(define *mod-city-war-pool6-count* 30)  ;; crimson-guard-1 -- the stock ambient guard pool
-(define *mod-city-war-pool4-count* 30)  ;; crimson-guard-0 -- the secondary pool
+(define *mod-city-war-pool6-count* 40)  ;; crimson-guard-1 -- the stock ambient guard pool
+(define *mod-city-war-pool4-count* 40)  ;; crimson-guard-0 -- the secondary pool
 ;; inv-density-factor: spawn spacing multiplier. Retail city is 5.0, the engine's own "dense"
 ;; preset is 1.25 (traffic-engine.gc). Lower packs guards tighter along each nav segment.
 (define *mod-city-war-density* 1.25)
@@ -919,9 +920,18 @@
    faction is derived from `this` so this one helper is safe for shared states crimson-blue-guard
    inherits). Targets the foe directly and goes hostile; never touches the city alert.
    Also ensures red guards in conflict zone wield rifles or grenade launchers rather than just tasers.
-   Returns #t if a foe was engaged, #f otherwise (no opposing guard in range / not in the zone)."
+   Returns #t if a foe was engaged, #f otherwise (no opposing guard in range / not in the zone).
+
+   At most one engagement per guard per frame: a guard whose state changed this frame (every
+   state it reaches from here sets state-time on entering) is skipped. The scan runs from the
+   active and search trans, and go-hostile runs the hostile trans at once; hostile sends a guard
+   whose foe is a guard back to search right away (no Jak visibility flags), and search scanned
+   again: active/search -> hostile -> search -> hostile ... within one frame until the GOAL stack
+   overflowed and corrupted memory (crashes in collide-hash or deactivate, mostly at war start,
+   2026-12-02). Engaging also counts as seeing the foe (last-time-see-target), as a hit does."
   (let ((engaged? #f))
     (when (and *mod-city-insurrection?*
+               (!= (-> this state-time) (current-time))
                (= (city-get-pos-zone (-> this root trans)) 'conflict)
                )
       ;; In insurrection: if any guard has a taser (guard-type 0), give them a combat ranged weapon (rifle or grenade)
@@ -934,6 +944,7 @@
         (when foe
           (set! (-> this traffic-target-status handle) (process->handle foe))
           (try-update-focus (-> this focus) foe this)
+          (set-time! (-> this last-time-see-target))
           (when (or (not (-> this next-state))
                     (let ((nm (-> this next-state name)))
                       (not (or (= nm 'jump) (= nm 'exit-transport) (= nm 'die) (= nm 'knocked)))

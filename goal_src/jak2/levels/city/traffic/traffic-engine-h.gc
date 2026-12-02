@@ -375,7 +375,7 @@
    (vehicle-tracker-array   traffic-tracker           :inline :overlay-at (-> tracker-array 1))
    ;; MOD haven-city-rebellion: 21 types x TRAFFIC_INACTIVE_PER_TYPE (stock 21 x 20 = 420). A
    ;; type's pooled (inactive) processes past its slots were dropped from the pool while still
-   ;; alive; City Insurrection's war pools hold 30 guards each. Stock want-counts are 15 at
+   ;; alive; City Insurrection's war pools hold 40 guards each. Stock want-counts are 15 at
    ;; most, so stock traffic never reaches the new slots.
    (inactive-object-array   handle                    840)
    (suppressor              traffic-suppressor        :inline)

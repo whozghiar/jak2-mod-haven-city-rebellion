@@ -306,7 +306,8 @@ without raising the alert ("Reciprocal retaliation", §9.2).
 | `game/overlord/jak2/iso.cpp`, `iso.h`, `iso_api.cpp` | second VAG directory `VAGDIRM.AYB` / wads `VAGWADM.<language>`, loaded when present | Jak 3's voice lines (§3.5) |
 | `goalc/make/Tools.cpp`, `Tools.h`, `MakeSystem.cpp`; `common/goos/Interpreter.cpp`, `.h` | `pack-jak3-vags` tool; GOOS `file-exists?` | packs Jak 3's lines at build, skipped without the copied files (§3.5) |
 | `goal_src/jak2/engine/sound/speech.gc`, `pc/features/crimson-blueguard-speech.gc` (new, `game.gd`), `game.gp`, `custom_assets/jak2/models/models.jsonc` | speech request hook, blue copies of the guard speech types, the pack step, the disc copy | blue guards' Jak 3 lines, factions alternating (§3.5) |
-| `goal_src/jak2/levels/city/traffic/traffic-engine-h.gc`, `traffic-engine.gc` | `TRAFFIC_INACTIVE_PER_TYPE` 40 (stock 20): `inactive-object-array` 840 handles, `add-reserved-process` cap, the per-type stride in `reset-and-init-from-manager` | room for the war's 30-guard pools (§9.3); no effect on stock traffic (want-counts of 15 at most) |
+| `game/runtime.cpp` | a vectored exception handler printing a native crash's address, registers and GOAL return addresses (offsets to match against the log's `link finish` lines) | naming a crash's object files with no debugger (§9.3) |
+| `goal_src/jak2/levels/city/traffic/traffic-engine-h.gc`, `traffic-engine.gc` | `TRAFFIC_INACTIVE_PER_TYPE` 40 (stock 20): `inactive-object-array` 840 handles, `add-reserved-process` cap, the per-type stride in `reset-and-init-from-manager` | room for the war's 40-guard pools (§9.3); no effect on stock traffic (want-counts of 15 at most) |
 | `goal_src/jak2/engine/ai/traffic-h.gc` | `(define-extern *mod-city-peaceful?* symbol)` / `(define-extern *mod-city-insurrection?* symbol)` | forward declarations so engine code and the menu file can reference the flags regardless of compile order |
 | `goal_src/jak2/levels/city/traffic/citizen/mod-city-hooks.gc` | `*mod-city-peaceful?*` / `*mod-city-insurrection?*` globals, both default `#f` | CWI-resident non-debug home for the flags. `*mod-city-insurrection?*` is the **master enable** for this branch. |
 | `goal_src/jak2/pc/features/crimson-blueguard-insurrection-menu.gc` *(new)* | `mod-crimson-blueguard-insurrection-build-menu` + 3 toggle/select functions (`…-toggle-enable`, `…-toggle-district`, `…-select-music`) + two flushes — `mod-crimson-blueguard-insurrection-rebuild-guards` (`'kill-all` + `'spawn-all`, used by `Enable`) and `mod-crimson-blueguard-insurrection-flush-guards` (light park, used by the war-zone picker) — registered via `(mods-menu-register "crimson-blueguard-insurrection" …)` | the mandatory Mods-menu toggle (L3 + SELECT, retail-safe popup menu): `Enable` / `War zones` submenu / `War music` submenu. **Replaces** the old hand-rolled "Mods" root-menu block in `default-menu-pc.gc` (now reverted to stock). Wired in `game.gd` after `mods-menu.o`. |
@@ -387,7 +388,7 @@ custom art-group link path in `joint.gc`/`level.gc` is inert. The C++
 | City Insurrection — nickname-based district zoning (`city-level-name-at-pos` → `city-district-of-level`) | ✅ done: Slums (`ctysluma/b/c`) = blue unless toggled into the war zone, the selected war-zone districts = conflict, everything else = red — verified level names, no hardcoded coordinates; probes only the traffic-engine's linked `level-data-array` grids (never a raw `*level*` bsp pointer — that crashed on the `ctyport→ctyinda` transition) |
 | City Insurrection — **configurable war zone** (`*mod-city-conflict-mask*`) | ✅ done: `L3 + SELECT ▸ Mods ▸ crimson-blueguard-insurrection ▸ War zones` toggles any mix of Slums, Water Slums, Industrial (default), Port, Bazaars, Gardens, Main Town, Stadium and Palace, or All City; changing it re-zones and flushes the guards live |
 | City Insurrection — strict per-zone spawning (single-faction pools, faction by district) | ✅ done: `traffic-object-spawn` picks blue in the Slums, red in Loyalist districts, 70/30 (loyalists/insurgents) in the war zone; a district change is reconciled incrementally (`mod-city-guard-pool-reconcile`, ≤2 wrong-faction retirements per pool per frame) so the pool is always the right faction — no filtering, no wasted slots |
-| City Insurrection — war zone: no civilians/vehicles + dense guard battle | ✅ done: `want-count` for citizens (0–3), metalheads (8–10) and vehicles (11–19) forced to 0 in the war zone (drained by `kill-excess-once` + natural despawn); **two** guard pools — stock `crimson-guard-1` (`*mod-city-war-pool6-count*` 30) + the secondary `crimson-guard-0` (`*mod-city-war-pool4-count*` 30) — `inv-density-factor` 1.25 → 60 guards (about 40 fighting at once), 70/30; a pool's pooled slots raised from 20 to 40 (`TRAFFIC_INACTIVE_PER_TYPE`, §9.3); all restored on zone/mode change |
+| City Insurrection — war zone: no civilians/vehicles + dense guard battle | ✅ done: `want-count` for citizens (0–3), metalheads (8–10) and vehicles (11–19) forced to 0 in the war zone (drained by `kill-excess-once` + natural despawn); **two** guard pools — stock `crimson-guard-1` (`*mod-city-war-pool6-count*` 40) + the secondary `crimson-guard-0` (`*mod-city-war-pool4-count*` 40) — `inv-density-factor` 1.25 → 80 guards (about 40 fighting at once), 70/30; a pool's pooled slots raised from 20 to 40 (`TRAFFIC_INACTIVE_PER_TYPE`, §9.3); all restored on zone/mode change |
 | City Insurrection — Loyalist district police density | ✅ the stock `crimson-guard-1` pool is left **byte-for-byte vanilla** in Loyalist districts (base `want-count`, alert-scaled `target-count`) |
 | City Insurrection — autonomous inter-faction combat (`crimson-guard-insurrection-scan`) | ✅ done: red hunts blue / blue hunts red within **~150 m** (was 40 m) from `active` **and** `search`, full weapon AI, zero effect on Jak's wanted level; `find-nearest-enemy-guard` scans both trackers (the decomp's `citizen`/`vehicle` tracker aliases are swapped — guards are in `vehicle-tracker-array`) |
 | City Insurrection — alert-free zones (`increase-alert-level` choke + `set-alert-level 0`) | ✅ done: no alert can start or persist in the Slums **or** the war zone, from any source — hitting a red guard in the war zone raises nothing; only loyalist districts run the wanted system |
@@ -435,7 +436,7 @@ only verified level names (`level-info.gc`), never hardcoded map coordinates:
 |---|---|---|
 | **Blue — Slums (Rebel Stronghold)** | `ctysluma`, `ctyslumb`, `ctyslumc` | 100% lone blue guards, random weapons; alert-free safe haven |
 | **Red — Loyalist (Baron's districts)** | every district that is *not* the Slums or the selected war zone | 100% stock red/yellow Crimson Guards, **fully vanilla** density & policing toward Jak |
-| **Conflict — War Zone** | the districts toggled in `L3 + SELECT ▸ Mods ▸ crimson-blueguard-insurrection ▸ War zones` — **Industrial (`ctyinda/b`) by default**, or any mix of Slums / Water Slums / Port / Bazaars / Gardens / Main Town / Stadium / Palace, or All City | **60 guards** (`*mod-city-war-pool6-count*` 30 + `*mod-city-war-pool4-count*` 30), dynamic 70% loyalists / 30% insurgents, **no civilians, no metalheads, no vehicles**; the two factions fight each other on sight; alert-free |
+| **Conflict — War Zone** | the districts toggled in `L3 + SELECT ▸ Mods ▸ crimson-blueguard-insurrection ▸ War zones` — **Industrial (`ctyinda/b`) by default**, or any mix of Slums / Water Slums / Port / Bazaars / Gardens / Main Town / Stadium / Palace, or All City | **80 guards** (`*mod-city-war-pool6-count*` 40 + `*mod-city-war-pool4-count*` 40), dynamic 70% loyalists / 30% insurgents, **no civilians, no metalheads, no vehicles**; the two factions fight each other on sight; alert-free |
 
 When toggled on in the Mods menu:
 - **Configurable war zone** (`*mod-city-conflict-mask*`): the `War zones` sub-menu
@@ -451,12 +452,12 @@ When toggled on in the Mods menu:
   retires up to 2 wrong-faction guards per pool per frame while `spawn-all` refills with the new
   faction, so the street crossfades over ~1-2 s and a red guard never ends up patrolling the Slums
   (nor a blue guard a Loyalist district).
-- **War-Zone Guard Density (60 guards)** (`mod-city-insurrection-shape-guard-pools`):
-  Two guard pools are mobilized: Pool 6 (`crimson-guard-1`, `*mod-city-war-pool6-count*` 30) and
-  Pool 4 (`crimson-guard-0`, `*mod-city-war-pool4-count*` 30). Pool 7 (`crimson-guard-2`) can never
+- **War-Zone Guard Density (80 guards)** (`mod-city-insurrection-shape-guard-pools`):
+  Two guard pools are mobilized: Pool 6 (`crimson-guard-1`, `*mod-city-war-pool6-count*` 40) and
+  Pool 4 (`crimson-guard-0`, `*mod-city-war-pool4-count*` 40). Pool 7 (`crimson-guard-2`) can never
   spawn and is left off (§9.3). With `inv-density-factor` set to `1.25` (`*mod-city-war-density*`,
-  4x denser spacing than retail) and continuous `fast-spawn #t`, about 40 of the 60 fight at once
-  (41 at most in smoke test T4).
+  4x denser spacing than retail) and continuous `fast-spawn #t`, about 40 of the 80 fight at once
+  (40 at most in smoke test T4).
 - **Dynamic Faction Balancing (70% Loyalists / 30% Insurgents):**
   Street-level real-time balancing ensures loyalist forces (red & yellow guards) maintain tactical superiority
   over the rebel forces.
@@ -532,7 +533,7 @@ sprite DMA path, not a `#f` dereference. Memory was not the constraint either (`
 
 | Knob | Was | Now | Where |
 |---|---|---|---|
-| Guards mobilized | 20+20+20 (really 40 — see pool 7 below) | `*mod-city-war-pool6-count*` 30 + `*mod-city-war-pool4-count*` 30 | `mod-city-insurrection.gc` |
+| Guards mobilized | 20+20+20 (really 40 — see pool 7 below) | `*mod-city-war-pool6-count*` 40 + `*mod-city-war-pool4-count*` 40 | `mod-city-insurrection.gc` |
 | `inv-density-factor` | 0.1 (50x retail) | `*mod-city-war-density*` 1.25 (the engine's own dense preset) | `mod-city-insurrection.gc` |
 | Red-guard re-arm | 0.2-0.5 s | 0.4-1.0 s | `guard.gc` `hostile:trans` |
 | Blue-guard re-arm | flat 0.2 s, same value for every guard | 0.4-1.0 s, randomized | `crimson-blue-guard.gc` |
@@ -549,12 +550,26 @@ stock (`add-reserved-process`, `traffic-engine.gc`); a guard deactivated past th
 alive outside its pool, so a pool above 20 needs more slots: `TRAFFIC_INACTIVE_PER_TYPE` (40,
 `traffic-engine-h.gc`) sizes `inactive-object-array` (21 types x 40) and the cap. Stock want-counts
 are 15 at most, so stock traffic never reaches the new slots. The guard tracker also bounds a war:
-126 active objects and an int8 count of pooled ones (127) shared with the citizens' pools. Smoke
-runs of the war zone, 4 minutes each (scenarios 4 and 5 of `haven-city-rebellion_smoke.gc`):
-12 + 10 ran clean, 30 + 30 ran clean (41 fighting at once, 51 of a nav mesh's 128 nav-controls),
-40 + 40 crashed the game twice within 40 s with no GOAL error. One of five war runs at 30 + 30
-crashed right after `Load music danger9` as the war started, the signature of the entry crash
-described above, which the former 22 guards may share: not reproduced since.
+126 active objects and an int8 count of pooled ones (127) shared with the citizens' pools (45 at
+most), so 40 + 40 is the ceiling without widening that count. At 40 + 40 about 40 guards fight at
+once around Jak: the spawn spacing, not the pools, sets that number.
+
+**The war-start crash, found and fixed.** War zones used to crash the game, mostly as a war
+started, sometimes a minute in, more often with more guards. A native crash report in `gk`
+(`game/runtime.cpp`: on an access violation or illegal instruction it prints the faulting address
+and the stack's GOAL return addresses as offsets, which the log's `link finish` lines map to object
+files) showed the chain: a guard's `search` or `active` trans, the war scan
+(`crimson-guard-insurrection-scan`), `go-hostile`, the `hostile` trans, back to `search`, the scan
+again, all in one frame. `go` from a trans runs the new state's trans at once, and `hostile` sends
+a guard whose foe is another guard back to `search` right away (its visibility flags are Jak's),
+so the two states recursed until the GOAL stack overflowed (the stack pointer 28 KB below a
+shallow crash's) and corrupted memory; the game then died in a guard's collide-hash query or in a
+later `deactivate`. The scan now engages at most once per guard per frame (it skips a guard whose
+state changed this frame: every state it reaches sets `state-time`), and counts the foe as seen
+(`last-time-see-target`). The stress scenario that switches the war on and off 10 times (T6)
+crashed at the 1st, 2nd, 1st and 7th start in 4 runs before the fix, and passed 10 of 10 starts
+at 60 and at 80 guards after it; a 4-minute war at 80 ran clean. The earlier "80 guards crash"
+runs were this recursion, not the head count.
 
 **The grenade launcher is now one implementation.** `crimson-blue-guard` used to carry its own
 `crimson-guard-method-214` override that was a verbatim copy of the parent's grenade branch minus

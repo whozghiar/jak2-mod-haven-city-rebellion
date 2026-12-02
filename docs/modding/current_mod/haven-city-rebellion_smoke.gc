@@ -536,6 +536,19 @@ red guard), its speech type and its name, and count them: blue lines, blue lines
        (smoke-wait 1)
        )
      )
+    ((7)
+     ;; T6: war starts, again and again: City Insurrection switched on (the war starts around Jak,
+     ;; 'kill-all + 'spawn-all + the war zone's purge) and off, 10 times
+     (dotimes (i 10)
+       (mod-crimson-blueguard-insurrection-toggle-enable)
+       (format 0 "SMOKE war start ~D~%" (+ i 1))
+       (smoke-wait 12)
+       (smoke-guard-pools)
+       (mod-crimson-blueguard-insurrection-toggle-enable)
+       (smoke-wait 5)
+       )
+     (smoke-check "the game survived 10 war starts" #t)
+     )
     ((6)
      ;; T5: blue guards speak Jak 3's Freedom League lines, alternating with the red guards
      (mod-crimson-blueguard-insurrection-toggle-enable)
