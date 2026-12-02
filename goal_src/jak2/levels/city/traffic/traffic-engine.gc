@@ -383,7 +383,8 @@
   (let* ((v1-2 (-> this traffic object-type-info-array arg0))
          (a1-2 (-> v1-2 inactive-count))
          )
-    (when (< a1-2 20)
+    ;; MOD haven-city-rebellion: the type's slots (stock 20), see TRAFFIC_INACTIVE_PER_TYPE
+    (when (< a1-2 TRAFFIC_INACTIVE_PER_TYPE)
       (set! (-> v1-2 array a1-2) arg1)
       (+! (-> v1-2 inactive-count) 1)
       (+! (-> v1-2 reserve-count) 1)
@@ -737,7 +738,8 @@
         (set! (-> a1-3 array) v1-4)
         (set! (-> a1-3 level) #f)
         )
-      (set! v1-4 (&-> v1-4 20))
+      ;; MOD haven-city-rebellion: each type's slots (stock 20), see TRAFFIC_INACTIVE_PER_TYPE
+      (set! v1-4 (&-> v1-4 TRAFFIC_INACTIVE_PER_TYPE))
       )
     )
   (set! (-> this object-type-info-array 6 guard-type) (the-as uint 0))
