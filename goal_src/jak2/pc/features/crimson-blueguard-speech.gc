@@ -1,0 +1,181 @@
+;;-*-Lisp-*-
+(in-package goal)
+
+;; name: crimson-blueguard-speech.gc
+;; Haven City Rebellion: in City Insurrection's war the blue guards speak Jak 3's Freedom League
+;; guard lines, and the guards' lines alternate between a blue guard and a red guard, at the stock
+;; pace. GAME code: the speech engine runs in every level, and the city's code (CWI) is unloaded
+;; outside the city, so nothing here calls it; guards are told by their type's name.
+;;
+;; The lines come from the player's Jak 3 disc: mod_models copies Jak 3's VAGDIR.AYB and
+;; VAGWAD.ENG (custom_assets/jak2/models/models.jsonc), goalc's pack-jak3-vags packs the lines
+;; below into VAGDIRM.AYB / VAGWADM.<language> (game.gp), which Jak 2's overlord reads after its
+;; own directory (game/overlord/jak2/iso.cpp). Without them a blue guard's line finds no file and
+;; stays silent.
+
+;; A blue copy of a Jak 2 guard speech type: the Jak 2 type's info (channel, priority, spacing),
+;; Jak 3's lines of the same meaning (both voices), in a speech table slot no Jak 2 code uses.
+;; Jak 2 guard types 7 and 8 (battle while Jak drives or is Dark Jak) use 6's copy, 13 (arrest)
+;; uses 10's, 14 (bumped) uses 11's.
+(defconstant BLUE_GUARD_SPEECH_COUNT 9)
+
+;; the Jak 2 guard speech type each copy is made from, and the free slot it takes
+(define *blue-guard-speech-source* (new 'static 'boxed-array :type int8 1 2 3 4 5 6 9 10 11))
+(define *blue-guard-speech-slot* (new 'static 'boxed-array :type int8 15 17 18 21 23 25 26 29 51))
+
+;; Jak 2 type 1 (patrol chatter): Jak 3's guard-chatter, both voices
+(define *blue-guard-lines-0* (new 'static 'boxed-array :type string
+    "grds181a" "grds171a" "grds172a" "grds173a" "grds174a" "grds165a" "grds158a" "grds162a"
+    "grds183a" "grds161a" "grds182a" "grds160a" "grds181b" "grds171b" "grds172b" "grds173b"
+    "grds174b" "grds165b" "grds158b" "grds162b" "grds183b" "grds161b" "grds182b" "grds160b"
+    ))
+;; Jak 2 type 2 (an enemy out of sight): Jak 3's guard-change-targets, both voices
+(define *blue-guard-lines-1* (new 'static 'boxed-array :type string
+    "grds141a" "grds146a" "grds142a" "grds143a" "grds147a" "grds120a" "grds141b" "grds146b"
+    "grds142b" "grds143b" "grds147b" "grds120b"
+    ))
+;; Jak 2 type 3 (an enemy found): Jak 3's guard-go-hostile, both voices
+(define *blue-guard-lines-2* (new 'static 'boxed-array :type string
+    "grds144a" "grds122a" "grds104a" "grds145a" "grds126a" "grds130a" "grds164a" "grds163a"
+    "grds144b" "grds122b" "grds104b" "grds145b" "grds126b" "grds130b" "grds164b" "grds163b"
+    ))
+;; Jak 2 type 4 (searching): Jak 3's guard-chatter-jak, both voices
+(define *blue-guard-lines-3* (new 'static 'boxed-array :type string
+    "grds180a" "grds186a" "grds176a" "grds175a" "grds177a" "grds184a" "grds180b" "grds186b"
+    "grds176b" "grds175b" "grds177b" "grds184b"
+    ))
+;; Jak 2 type 5 (giving up the hunt): Jak 3's guard-change-targets, both voices
+(define *blue-guard-lines-4* (new 'static 'boxed-array :type string
+    "grds141a" "grds146a" "grds142a" "grds143a" "grds147a" "grds120a" "grds141b" "grds146b"
+    "grds142b" "grds143b" "grds147b" "grds120b"
+    ))
+;; Jak 2 type 6 (battle (also stands for 7 and 8)): Jak 3's guard-generic-battle, both voices
+(define *blue-guard-lines-5* (new 'static 'boxed-array :type string
+    "grds109a" "grds111a" "grds112a" "grds114a" "grds115a" "grds116a" "grds121a" "grds124a"
+    "grds133a" "grds144a" "grds126a" "grds109b" "grds111b" "grds112b" "grds113b" "grds114b"
+    "grds115b" "grds116b" "grds121b" "grds124b" "grds133b" "grds144b" "grds126b"
+    ))
+;; Jak 2 type 9 (shooting): Jak 3's guard-generic-battle, both voices
+(define *blue-guard-lines-6* (new 'static 'boxed-array :type string
+    "grds109a" "grds111a" "grds112a" "grds114a" "grds115a" "grds116a" "grds121a" "grds124a"
+    "grds133a" "grds144a" "grds126a" "grds109b" "grds111b" "grds112b" "grds113b" "grds114b"
+    "grds115b" "grds116b" "grds121b" "grds124b" "grds133b" "grds144b" "grds126b"
+    ))
+;; Jak 2 type 10 (an enemy killed (also stands for 13)): Jak 3's guard-battle-victory, both voices
+(define *blue-guard-lines-7* (new 'static 'boxed-array :type string
+    "grds127a" "grds129a" "grds128a" "grds151a" "grds152a" "grds153a" "grds157a" "grds155a"
+    "grds127b" "grds129b" "grds128b" "grds151b" "grds152b" "grds153b" "grds157b" "grds155b"
+    ))
+;; Jak 2 type 11 (hit (also stands for 14)): Jak 3's guard-hit, both voices
+(define *blue-guard-lines-8* (new 'static 'boxed-array :type string
+    "grds134a" "grds135a" "grds136a" "grds137a" "grds138a" "grds134b" "grds135b" "grds136b"
+    "grds137b" "grds138b"
+    ))
+
+;; the copies, filled from the Jak 2 type's info when first used (blue-guard-speech-type)
+(deftype blue-guard-speech-copies (structure)
+  ((info  speech-type-info 9 :inline)
+   )
+  )
+
+(define *blue-guard-speech-infos* (new 'static 'blue-guard-speech-copies))
+
+(defun blue-guard-speech-lines ((i int))
+  "Jak 3's lines of blue copy i. No side effects."
+  (case i
+    ((0) *blue-guard-lines-0*)
+    ((1) *blue-guard-lines-1*)
+    ((2) *blue-guard-lines-2*)
+    ((3) *blue-guard-lines-3*)
+    ((4) *blue-guard-lines-4*)
+    ((5) *blue-guard-lines-5*)
+    ((6) *blue-guard-lines-6*)
+    ((7) *blue-guard-lines-7*)
+    ((8) *blue-guard-lines-8*)
+    (else (the-as (array string) #f))
+    )
+  )
+
+(defun blue-guard-speech-index ((type speech-type))
+  "The blue copy (0 to 8) a blue guard's request of the Jak 2 guard speech type uses, -1 for none.
+No side effects."
+  (let ((t2 (case (the-as int type) ((7) 6) ((8) 6) ((13) 10) ((14) 11) (else (the-as int type))))
+        (found -1)
+        )
+    (dotimes (i BLUE_GUARD_SPEECH_COUNT)
+      (if (= (-> *blue-guard-speech-source* i) t2)
+          (set! found i)
+          )
+      )
+    found
+    )
+  )
+
+(defun blue-guard-speech-type ((type speech-type))
+  "The speech type a blue guard requests instead of type: its blue copy's slot, or type itself when
+the type has no copy or Jak 2's own info for it is not set (then stock). The copy is made again
+whenever its slot does not hold it (the table is refilled when levels change): Jak 2's info
+copied, Jak 3's lines, random order. Side effects: the copy and *speech-control*'s table slot."
+  (let ((i (blue-guard-speech-index type)))
+    (if (< i 0)
+        type
+        (let ((slot (-> *blue-guard-speech-slot* i))
+              (copy (-> *blue-guard-speech-infos* info i))
+              (src (-> *speech-control* speech-table type))
+              )
+          (when (and src (!= (-> *speech-control* speech-table slot) copy))
+            (mem-copy! (the-as pointer copy) (the-as pointer src) (size-of speech-type-info))
+            (set! (-> copy list) (blue-guard-speech-lines i))
+            (set! (-> copy play-index) 0)
+            (logior! (-> copy flags) (speech-type-flag random-order))
+            (speech-table-set! *speech-control* (the-as speech-type slot) copy)
+            )
+          (if (= (-> *speech-control* speech-table slot) copy)
+              (the-as speech-type slot)
+              type
+              )
+          )
+        )
+    )
+  )
+
+(defun blue-guard-speech-request ((ch speech-channel) (proc process-drawable) (type speech-type))
+  "Called by speech-channel-method-9 (speech.gc) for every speech request. With City Insurrection
+on, a guard's request (crimson-guard or crimson-blue-guard) is taken here: a blue guard asks for
+its blue copy (blue-guard-speech-type), and a guard of the faction that spoke the channel's last
+line gets 1 less priority, so that when both factions ask, the lines alternate between a blue
+guard and a red guard. Everything else is stock: the same distance rule (60 m) and priority, so
+the channel speaks as often as in stock. Returns #t when it handled the request, #f to let the
+stock code do it. Side effects: the channel's request."
+  (let ((name (-> proc type symbol)))
+    (when (and (= *mod-city-insurrection?* #t) (or (= name 'crimson-blue-guard) (= name 'crimson-guard)))
+      (let* ((blue? (= name 'crimson-blue-guard))
+             (t2 (if blue? (blue-guard-speech-type type) type))
+             (info (-> ch speech-table t2))
+             (last (handle->process (-> ch last-request handle)))
+             )
+        (when info
+          (let ((d (vector-vector-distance-squared (-> proc root trans) (-> ch target-pos))))
+            (when (< d (square 245760.0))
+              (let ((prio (+ (* d (/ -1.0 (square 409600.0)))
+                             (the float (-> info priority))
+                             (if (and last (= blue? (= (-> last type symbol) 'crimson-blue-guard))) -1.0 0.0)
+                             )
+                          )
+                    )
+                (when (< (-> ch request priority) prio)
+                  (set! (-> ch request priority) prio)
+                  (set! (-> ch request handle) (process->handle proc))
+                  (set! (-> ch request speech-type) t2)
+                  (set-time! (-> ch request time))
+                  )
+                )
+              )
+            )
+          )
+        )
+      (return #t)
+      )
+    )
+  #f
+  )

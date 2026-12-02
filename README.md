@@ -42,6 +42,7 @@ Adds the **Blue Crimson Guard** as its own standalone entity (`crimson-blue-guar
   | Red guard | Blue guard |
   |---|---|
   | ![Red guard death](docs/img/mod/red-guard-death.gif) | ![Blue guard death](docs/img/mod/blue-guard-death.gif) |
+- **Jak 3's Freedom League voices:** In the war, blue guards speak the lines of Jak 3's blue Freedom League guards (battle cries, hits, chatter, victories: 109 lines), and the guards' lines alternate between a blue guard and a red guard, at the stock pace. The lines come from **your own Jak 3 disc**: the mod needs Jak 3 installed in the OpenGOAL Launcher, and copies Jak 3's English voice file at install (about 385 MB). The lines are in English whatever the game's language.
 - **Independent Faction Logic:** Passive towards Jak by default; does not join general police alerts against him. Defends itself without raising the city-wide alarm.
 
 ### ⚔️ City Insurrection Mode

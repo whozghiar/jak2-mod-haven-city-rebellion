@@ -400,6 +400,43 @@ its pool (inactive)."
      )
   )
 
+;; scenario 6's count of the guard channel's lines
+(define *smoke-line-time* (the-as time-frame 0))
+(define *smoke-lines-blue* 0)
+(define *smoke-lines-blue-jak3* 0)
+(define *smoke-lines-red* 0)
+(define *smoke-lines-switch* 0)
+(define *smoke-last-blue?* 'none)
+
+(defun smoke-speech-watch ()
+  "Once a frame: when the guard channel (channel 0) starts a line, print who speaks it (blue or
+red guard), its speech type and its name, and count them: blue lines, blue lines of Jak 3
+(grds...), red lines, and faction switches between two lines in a row."
+  (let ((ch (-> *speech-control* channel-array 0)))
+    (when (!= (-> ch start-time) *smoke-line-time*)
+      (set! *smoke-line-time* (-> ch start-time))
+      (let* ((p (handle->process (-> ch last-request handle)))
+             (type (-> ch last-request speech-type))
+             (info (-> *speech-control* speech-table type))
+             (line (if (and info (-> info list) (>= (-> info play-index) 0)) (-> info list (-> info play-index)) "?"))
+             )
+        (when p
+          (let ((blue? (= (-> p type symbol) 'crimson-blue-guard)))
+            (when (or blue? (= (-> p type symbol) 'crimson-guard))
+              (if blue? (+! *smoke-lines-blue* 1) (+! *smoke-lines-red* 1))
+              (if (and blue? (string-prefix= "grds" line)) (+! *smoke-lines-blue-jak3* 1))
+              (if (and (!= *smoke-last-blue?* 'none) (!= *smoke-last-blue?* blue?)) (+! *smoke-lines-switch* 1))
+              (set! *smoke-last-blue?* blue?)
+              (format 0 "SMOKE line ~S type ~D ~S~%" (if blue? "blue" "red") type line)
+              )
+            )
+          )
+        )
+      )
+    )
+  (none)
+  )
+
 ;; ----------------------------------------------------------------------------
 ;; The scenarios
 ;; ----------------------------------------------------------------------------
@@ -498,6 +535,24 @@ its pool (inactive)."
        (smoke-shot "t4-war-end")
        (smoke-wait 1)
        )
+     )
+    ((6)
+     ;; T5: blue guards speak Jak 3's Freedom League lines, alternating with the red guards
+     (mod-crimson-blueguard-insurrection-toggle-enable)
+     (smoke-wait 10)
+     (set! *smoke-line-time* (-> *speech-control* channel-array 0 start-time))
+     (let ((t0 (current-time)))
+       (until (time-elapsed? t0 (seconds 120))
+         (smoke-speech-watch)
+         (smoke-keep-jak-alive)
+         (suspend)
+         )
+       )
+     (format 0 "SMOKE lines blue ~D (Jak 3 ~D) red ~D switches ~D~%"
+             *smoke-lines-blue* *smoke-lines-blue-jak3* *smoke-lines-red* *smoke-lines-switch*)
+     (smoke-check "blue guards spoke Jak 3 lines" (> *smoke-lines-blue-jak3* 0))
+     (smoke-check "every blue line is a Jak 3 line" (= *smoke-lines-blue-jak3* *smoke-lines-blue*))
+     (smoke-check "red guards still spoke" (> *smoke-lines-red* 0))
      )
     )
   (format 0 "SMOKE DONE~%")

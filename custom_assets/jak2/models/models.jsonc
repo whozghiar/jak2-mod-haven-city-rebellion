@@ -1,0 +1,12 @@
+// Haven City Rebellion: what the mod takes from the player's own discs at install (no game file
+// is committed). scripts/modding/mod_models.py (task modding-models) copies them; the extractor
+// runs it at a launcher install.
+{
+  "games": ["jak2", "jak3"],
+  "files": {
+    // Jak 3's voice lines: the blue guards speak its Freedom League guards' lines, packed by
+    // game.gp's pack-jak3-vags step (pc/features/crimson-blueguard-speech.gc)
+    "custom_assets/jak2/voices/jak3/VAGDIR.AYB": "jak3/VAG/VAGDIR.AYB",
+    "custom_assets/jak2/voices/jak3/VAGWAD.ENG": "jak3/VAG/VAGWAD.ENG"
+  }
+}

@@ -154,6 +154,45 @@ skips the stock effect:
 The stock effect launches one spark per 10th to 19th mesh vertex each frame; 152 sparks a frame
 matched a red guard's cloud in the side-by-side GIFs of smoke test T3.
 
+### 3.5 Jak 3's voices
+
+In City Insurrection's war, blue guards speak Jak 3's Freedom League guard lines (`grds###a`/`b`,
+both voices, 109 lines) and the guard channel alternates between the factions.
+
+- **The files, from the player's disc.** `custom_assets/jak2/models/models.jsonc` lists Jak 3's
+  `VAG/VAGDIR.AYB` and `VAG/VAGWAD.ENG` under `files`; `mod_models` (`task modding-models`, and
+  the extractor at a launcher install, which then requires Jak 3) copies them to
+  `custom_assets/jak2/voices/jak3/` (gitignored). Nothing of Jak 3 is committed.
+- **The pack, at build.** `game.gp`'s `pack-jak3-vags` step (goalc, `goalc/make/Tools.cpp`) runs
+  when those files exist (GOOS `file-exists?`, `common/goos/Interpreter.cpp`): it reads Jak 3's
+  directory (64-bit entries: 42-bit name, stereo and international bits, rate index, 32 KB page)
+  and writes the lines into a Jak 2 directory, `VAGDIRM.AYB` (count, then 8 characters, 2048-byte
+  sector, flags), and wads `VAGWADM.<language>`, the English lines in all seven.
+- **The overlord.** Jak 2's `VAGDIR.AYB` is full (2728 entries, `VAG_COUNT`), so the lines go in a
+  second directory: `game/overlord/jak2/iso.cpp` loads `VAGDIRM.AYB` when it exists,
+  `FindVAGFile` searches it after the stock one, and `iso_api.cpp` opens `VAGWADM` for its
+  entries (`IsModVagEntry`). Jak 3's lines are VAG files like Jak 2's (header with sample rate).
+- **The speech.** `pc/features/crimson-blueguard-speech.gc` (GAME, since speech runs in every
+  level) takes every guard request through a hook at the top of `speech-channel-method-9`
+  (`speech.gc`): with `*mod-city-insurrection?*` `#t`, a blue guard asks for a blue copy of its
+  Jak 2 speech type, kept in a speech table slot no Jak 2 code uses (15, 17, 18, 21, 23, 25, 26,
+  29, 51): Jak 2's info for that type (channel, priority, spacing) with Jak 3's lines of the same
+  meaning. A guard of the faction that spoke the channel's last line gets 1 less priority, so the
+  lines alternate when both factions ask. The rest is stock (60 m range, priority by distance),
+  so lines come as often as in stock. Guards are told by type name; other requests go stock.
+
+| Jak 2 guard type | When | Jak 3 lines |
+|---|---|---|
+| 1 | patrol chatter | `guard-chatter` |
+| 2, 5 | enemy out of sight, hunt given up | `guard-change-targets` |
+| 3 | enemy found | `guard-go-hostile` |
+| 4, 13 | searching, arrest | `guard-chatter-jak` |
+| 6, 7, 8, 9 | battle, shooting | `guard-generic-battle` |
+| 10 | enemy killed | `guard-battle-victory` |
+| 11, 14 | hit, bumped | `guard-hit` |
+
+Without Jak 3's files the step is skipped and a blue guard's line finds no file: it stays silent.
+
 ## 4. Getting it into the world
 
 - **Code residency:** `crimson-blue-guard.gc` compiles to `crimson-blue-guard.o`, added next to
@@ -264,6 +303,9 @@ without raising the alert ("Reciprocal retaliation", §9.2).
 | `goal_src/jak2/levels/city/traffic/citizen/crimson-blue-guard.gc` | `citizen-init!`, `general-event-handler` overrides + standalone `crimson-blue-guard-attack-guards` function | passivity toward Jak + manual guard-vs-guard trigger — see §5 |
 | `goal_src/jak2/levels/city/traffic/citizen/crimson-blue-guard.gc` | no `crimson-guard-method-214`/`216`/`222` override (gun shot, line-of-sight probe, taser lightning) | both `.glb` copies keep the native 38-bone skeleton, so the inherited methods read the muzzle/beam origin from native joints 14/15 ("blast"/"dirblast") unchanged; the former method-214 override is gone (§9.3) |
 | `goal_src/jak2/levels/city/traffic/citizen/crimson-blue-guard.gc` | `crimson-blue-guard-wear-red-clips`, `crimson-blue-guard-start-death`, `crimson-blue-guard-death-cloud`, `'effect-control` case of `general-event-handler` | the red guard's clips and stock death states; the `death-default` cloud made by hand, since its `death-timer` crashes the generic renderer on the dummy build-actor `merc-ctrl` (§3.3, §3.4) |
+| `game/overlord/jak2/iso.cpp`, `iso.h`, `iso_api.cpp` | second VAG directory `VAGDIRM.AYB` / wads `VAGWADM.<language>`, loaded when present | Jak 3's voice lines (§3.5) |
+| `goalc/make/Tools.cpp`, `Tools.h`, `MakeSystem.cpp`; `common/goos/Interpreter.cpp`, `.h` | `pack-jak3-vags` tool; GOOS `file-exists?` | packs Jak 3's lines at build, skipped without the copied files (§3.5) |
+| `goal_src/jak2/engine/sound/speech.gc`, `pc/features/crimson-blueguard-speech.gc` (new, `game.gd`), `game.gp`, `custom_assets/jak2/models/models.jsonc` | speech request hook, blue copies of the guard speech types, the pack step, the disc copy | blue guards' Jak 3 lines, factions alternating (§3.5) |
 | `goal_src/jak2/levels/city/traffic/traffic-engine-h.gc`, `traffic-engine.gc` | `TRAFFIC_INACTIVE_PER_TYPE` 40 (stock 20): `inactive-object-array` 840 handles, `add-reserved-process` cap, the per-type stride in `reset-and-init-from-manager` | room for the war's 30-guard pools (§9.3); no effect on stock traffic (want-counts of 15 at most) |
 | `goal_src/jak2/engine/ai/traffic-h.gc` | `(define-extern *mod-city-peaceful?* symbol)` / `(define-extern *mod-city-insurrection?* symbol)` | forward declarations so engine code and the menu file can reference the flags regardless of compile order |
 | `goal_src/jak2/levels/city/traffic/citizen/mod-city-hooks.gc` | `*mod-city-peaceful?*` / `*mod-city-insurrection?*` globals, both default `#f` | CWI-resident non-debug home for the flags. `*mod-city-insurrection?*` is the **master enable** for this branch. |

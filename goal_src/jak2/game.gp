@@ -390,6 +390,20 @@
 
 (copy-vag-files "ENG" "FRE" "GER" "ITA" "JAP" "KOR" "SPA")
 
+;; MOD haven-city-rebellion: Jak 3's Freedom League guard lines for the blue guards
+;; (pc/features/crimson-blueguard-speech.gc), from the player's Jak 3 disc: mod_models copies its
+;; VAGDIR.AYB and VAGWAD.ENG (custom_assets/jak2/models/models.jsonc). Packed as a second VAG
+;; directory, VAGDIRM.AYB, and wads, VAGWADM.<language> (English lines in every language), which
+;; the overlord reads after its own (game/overlord/jak2/iso.cpp). Skipped without the files.
+(when (file-exists? "custom_assets/jak2/voices/jak3/VAGDIR.AYB")
+  (defstep :in '("custom_assets/jak2/voices/jak3/VAGDIR.AYB" "custom_assets/jak2/voices/jak3/VAGWAD.ENG")
+    :tool 'pack-jak3-vags
+    :arg '(grds181a grds171a grds172a grds173a grds174a grds165a grds158a grds162a grds183a grds161a grds182a grds160a grds181b grds171b grds172b grds173b grds174b grds165b grds158b grds162b grds183b grds161b grds182b grds160b grds141a grds146a grds142a grds143a grds147a grds120a grds141b grds146b grds142b grds143b grds147b grds120b grds144a grds122a grds104a grds145a grds126a grds130a grds164a grds163a grds144b grds122b grds104b grds145b grds126b grds130b grds164b grds163b grds180a grds186a grds176a grds175a grds177a grds184a grds180b grds186b grds176b grds175b grds177b grds184b grds109a grds111a grds112a grds114a grds115a grds116a grds121a grds124a grds133a grds109b grds111b grds112b grds113b grds114b grds115b grds116b grds121b grds124b grds133b grds127a grds129a grds128a grds151a grds152a grds153a grds157a grds155a grds127b grds129b grds128b grds151b grds152b grds153b grds157b grds155b grds134a grds135a grds136a grds137a grds138a grds134b grds135b grds136b grds137b grds138b)
+    :out '("$OUT/iso/VAGDIRM.AYB" "$OUT/iso/VAGWADM.ENG" "$OUT/iso/VAGWADM.FRE" "$OUT/iso/VAGWADM.GER"
+           "$OUT/iso/VAGWADM.ITA" "$OUT/iso/VAGWADM.JAP" "$OUT/iso/VAGWADM.KOR" "$OUT/iso/VAGWADM.SPA"))
+  (set! *all-vag* (cons "$OUT/iso/VAGDIRM.AYB" *all-vag*)))
+
+
 (copy-sbk-files
   "ASHTAN1" "ASHTAN2" "ATOLL1" "ATOLL2" "ATOLL3" "ATOLL4"
   "BBUSH1" "BOARD" "BOMBBOT1" "CASBOSS1" "CASBOSS2" "CASBOSS3"
