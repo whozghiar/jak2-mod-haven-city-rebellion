@@ -6,6 +6,9 @@
 > - **Type:** `features`
 > - **Depends on:** the existing `build-actor` custom-actor pipeline
 >   (`goal_src/jak2/lib/project-lib.gp`, `goalc/build_actor/`)
+> - **Mod artifact (AGENTS.md rule 8):** [Haven City Rebellion](https://claude.ai/artifact/TQ7irNvk1t1UKKUqH7iThD),
+>   the features with GIFs from the smoke tests; update it with every change to the mod
+> - **Smoke tests:** [`haven-city-rebellion_tests.md`](haven-city-rebellion_tests.md)
 
 ---
 
@@ -13,11 +16,11 @@
 
 A blue-recolored Crimson Guard, added as its **own standalone GOAL entity** (`crimson-blue-guard`)
 rather than a global texture replacement — the stock red `crimson-guard` keeps spawning
-unmodified. The blue variant reuses `crimson-guard`'s animations and collision; its main
+unmodified. The blue variant plays the red guard's own clips (§3.3), dies through the red guard's
+own death states with the same purple cloud (§3.4), and keeps its collision; its main
 difference is that it is passive toward Jak by default, and only becomes
 personally hostile toward him if he attacks it directly (no city-wide alarm either way) — see §5.
-It also has 8 HP, rolls its own weapon, dissolves on death instead of running the stock death
-effect, and keeps a ranged standoff distance (§6, §8).
+It also has 8 HP, rolls its own weapon and keeps a ranged standoff distance (§6, §8).
 A separate, manually-triggered function makes it fight another guard on purpose (also §5). It is
 mixed into Haven City's ambient guard traffic while City Insurrection is enabled (§9.2).
 
@@ -86,11 +89,12 @@ N, for every N. If you ever need to rebuild the `.glb` from a fresh Blender expo
 With both pieces in place, `crimson-blue-guard` needs only to override
 `init-enemy!` (`goal_src/jak2/levels/city/traffic/citizen/crimson-blue-guard.gc`) to point at its
 own skeleton-group by name — every other inherited method/state from `crimson-guard` keeps
-working with the exact same numeric indices, unmodified.
+working with the exact same numeric indices, unmodified. Since §3.3 the indices point into the red
+guard's own art group, so the `.glb`'s clips are only a fallback.
 
 ```lisp
 (deftype crimson-blue-guard (crimson-guard)
-  (...)) ;; knocked-fatal? + the inert squad-* fields
+  (...)) ;; the inert squad-* fields
 
 (def-art-elt crimson-blue-guard-ag crimson-blue-guard-lod0-jg 0)
 (def-art-elt crimson-blue-guard-ag crimson-blue-guard-lod0-mg 1)
@@ -104,6 +108,51 @@ working with the exact same numeric indices, unmodified.
   ;; identical to crimson-guard's init-enemy!, except the skeleton-group name
   ...)
 ```
+
+### 3.3 The red guard's clips
+
+The `.glb`'s clips, exported through Blender, did not play like the stock ones (pace, and no effect
+frames). `crimson-blue-guard-wear-red-clips`, called by `init-enemy!` right after
+`initialize-skeleton`, makes the draw-control look its clips up in the stock `crimson-guard-ag`
+instead: it finds that art group in the guard's own level directory (`string-array` /
+`art-group-array`, never `load-to-heap-by-name`, which loads from disk in a debug boot), checks
+that its joint geometry has the blue model's joint count (both are the stock 38 joints), and sets
+`(-> draw art-group)`. The blue lods were already set up from the guard's own art group, so the
+blue mesh stays. Every `(-> draw art-group data N)` of the inherited states now plays the red
+guard's clip N: idle, walk, run, shoot, grenade, roll, hit, knocked, get-up and death all look like
+the red guard's.
+
+A build-actor model has no `effect-name` lump, so `initialize-skeleton` gives it no
+effect-control and the clips' effect frames (footsteps, the death clip's `'event-death`) never
+ran. The same function allocates one on the process heap (init time, before the heap is shrunk;
+the heap walk relocates it like a stock one), with `effect-control-flag ecf0` set (§3.4).
+
+### 3.4 The red guard's death
+
+The blue guard runs the stock death states: `die` (standing collapse, clip 17), `knocked` with a
+fatal hit (knocked-land) and `die-falling`, then `cleanup-for-death` back into its pool. The death
+clips send `'event-death`, and `crimson-guard`'s handler answers with
+`(do-effect (-> skel effect) 'death-default ...)`. That effect sets the draw's `death-timer`, which
+sends the mesh to the generic renderer for 15 frames, and the generic renderer crashes on a
+build-actor model's dummy `merc-ctrl` (`exit status 5`). So the guard's effect-control has `ecf0`:
+`do-effect` first sends the guard `'effect-control`, as stock `citizen-enemy` does, and the blue
+guard answers `'death-default` itself (`crimson-blue-guard-start-death`) and returns `#t`, which
+skips the stock effect:
+
+- what the stock death-info branch does, minus the timer: `"enemy-fizz"`, `'death-start`
+  (the death-start flag, the pickup drop, the parent's `'child-die`), once, only for a guard
+  already dying (`ecf1`, set by `dying`);
+- a child process, `crimson-blue-guard-death-cloud`, makes the cloud for the effect's own length
+  (`death-default`'s 75 ticks over the display's time factor: 15 frames): each frame
+  `*crimson-blue-guard-death-sparks*` (152) purple sparks of `death-default`'s part 73 through
+  `merc-death-spawn` (the death texture), at random joints scattered by up to 30 cm, the mesh
+  hidden from the 4th frame (`death-default`'s overlap), then `'death-end`. The die states wait for
+  their children before `cleanup-for-death`, so the cloud always finishes. It reads the guard
+  from its parent pointer after each `suspend`: a pointer kept across a suspend goes stale when the
+  dead-pool heap compacts.
+
+The stock effect launches one spark per 10th to 19th mesh vertex each frame; 152 sparks a frame
+matched a red guard's cloud in the side-by-side GIFs of smoke test T3.
 
 ## 4. Getting it into the world
 
@@ -154,7 +203,7 @@ does **not** need to be repeated after ordinary `(mi)` GOAL-code iteration.
 
 `crimson-blue-guard` keeps `crimson-guard`'s collision, animations and movement, and differs from
 it in one faction respect: it does not fight *for* the Crimson Guard side against Jak by default.
-Its other differences — 8 HP, its own weapon roll, the death dissolve and the ranged combat
+Its other differences — 8 HP, its own weapon roll and the ranged combat
 states — are listed in §6 and §8. The faction overrides, in
 `goal_src/jak2/levels/city/traffic/citizen/crimson-blue-guard.gc`, are:
 
@@ -214,7 +263,8 @@ without raising the alert ("Reciprocal retaliation", §9.2).
 | `custom_assets/jak2/models/common/crimson-blue-guard-lod0.glb` (new) | copy of the build-actor `.glb`, renamed | Circuit 2 — see §4.3 |
 | `goal_src/jak2/levels/city/traffic/citizen/crimson-blue-guard.gc` | `citizen-init!`, `general-event-handler` overrides + standalone `crimson-blue-guard-attack-guards` function | passivity toward Jak + manual guard-vs-guard trigger — see §5 |
 | `goal_src/jak2/levels/city/traffic/citizen/crimson-blue-guard.gc` | no `crimson-guard-method-214`/`216`/`222` override (gun shot, line-of-sight probe, taser lightning) | both `.glb` copies keep the native 38-bone skeleton, so the inherited methods read the muzzle/beam origin from native joints 14/15 ("blast"/"dirblast") unchanged; the former method-214 override is gone (§9.3) |
-| `goal_src/jak2/levels/city/traffic/citizen/crimson-blue-guard.gc` | `die` state + `crimson-blue-guard-dissolve-sequence` + `enemy-method-78` override | Robust custom actor death dissolution: skips standing die animation if `knocked-fatal?` so guard stays flat on the ground, plays `"enemy-fizz"`, launches purple dissolution particles (`merc-death-spawn 73`) across joints for 60 frames with jitter, and hides mesh on frame 5. Replaces `do-effect 'death-default` to prevent the C++ `generic_merc_death` crash (`exit status 5`) on dummy `build-actor` geometry |
+| `goal_src/jak2/levels/city/traffic/citizen/crimson-blue-guard.gc` | `crimson-blue-guard-wear-red-clips`, `crimson-blue-guard-start-death`, `crimson-blue-guard-death-cloud`, `'effect-control` case of `general-event-handler` | the red guard's clips and stock death states; the `death-default` cloud made by hand, since its `death-timer` crashes the generic renderer on the dummy build-actor `merc-ctrl` (§3.3, §3.4) |
+| `goal_src/jak2/levels/city/traffic/traffic-engine-h.gc`, `traffic-engine.gc` | `TRAFFIC_INACTIVE_PER_TYPE` 40 (stock 20): `inactive-object-array` 840 handles, `add-reserved-process` cap, the per-type stride in `reset-and-init-from-manager` | room for the war's 30-guard pools (§9.3); no effect on stock traffic (want-counts of 15 at most) |
 | `goal_src/jak2/engine/ai/traffic-h.gc` | `(define-extern *mod-city-peaceful?* symbol)` / `(define-extern *mod-city-insurrection?* symbol)` | forward declarations so engine code and the menu file can reference the flags regardless of compile order |
 | `goal_src/jak2/levels/city/traffic/citizen/mod-city-hooks.gc` | `*mod-city-peaceful?*` / `*mod-city-insurrection?*` globals, both default `#f` | CWI-resident non-debug home for the flags. `*mod-city-insurrection?*` is the **master enable** for this branch. |
 | `goal_src/jak2/pc/features/crimson-blueguard-insurrection-menu.gc` *(new)* | `mod-crimson-blueguard-insurrection-build-menu` + 3 toggle/select functions (`…-toggle-enable`, `…-toggle-district`, `…-select-music`) + two flushes — `mod-crimson-blueguard-insurrection-rebuild-guards` (`'kill-all` + `'spawn-all`, used by `Enable`) and `mod-crimson-blueguard-insurrection-flush-guards` (light park, used by the war-zone picker) — registered via `(mods-menu-register "crimson-blueguard-insurrection" …)` | the mandatory Mods-menu toggle (L3 + SELECT, retail-safe popup menu): `Enable` / `War zones` submenu / `War music` submenu. **Replaces** the old hand-rolled "Mods" root-menu block in `default-menu-pc.gc` (now reverted to stock). Wired in `game.gd` after `mods-menu.o`. |
@@ -254,8 +304,7 @@ custom art-group link path in `joint.gc`/`level.gc` is inert. The C++
 5. With the mod ON, walk into the Slums (every ambient guard spawns blue there), or at the REPL
    `(spawn-crimson-blue-guard-debug 0)` / `(...  1)` to force-spawn a baton/gun guard in front of you (it reuses an
    inactive blue guard from the traffic pools, so stand in the Slums or a war zone);
-   confirm it's textured and its idle/walk/run/notice/hostile/knocked/get-up/die animations all
-   play correctly and match a regular guard's timing and sound cues 1:1.
+   confirm it's textured and plays the red guard's own clips (§3.3) with their footsteps.
 6. **Passivity:** with no alert active, walk up to / bump a blue guard — it should not attack.
 7. **No alarm on a general alert:** trigger a real city alert some other way (shoot a red guard,
    commit a crime). A nearby blue guard should stay passive toward Jak — it must not join the
@@ -264,9 +313,8 @@ custom art-group link path in `joint.gc`/`level.gc` is inert. The C++
    like a red guard would (flinch/knockback/get-up animation, then fight back at normal range),
    but the city-wide alert (top-right alarm indicator) should **not** trigger from this.
 9. **Death, collision, everything else:** kill a blue guard, get it hit by a vehicle, shocked
-   (yellow hit), etc. It must look and behave identically to a red guard in every respect — same
-   death animation, no different collision/attack range. Any difference here is a bug (most likely
-   an animation-index drift — see the native-header/reorder pitfall in tip 23).
+   (yellow hit), etc. It must look and behave like a red guard: same death clip, same purple cloud
+   (§3.4). The smoke tests T2 and T3 check it (`haven-city-rebellion_tests.md`).
 10. **Manual guard-vs-guard trigger:** `(define g (spawn-crimson-blue-guard-debug 0))` then
     `(crimson-blue-guard-attack-guards (the-as crimson-blue-guard g))` near a red guard — it should
     go hostile and fight. This combination has no native precedent (stock guards never fight each
@@ -288,7 +336,7 @@ custom art-group link path in `joint.gc`/`level.gc` is inert. The C++
 | Circuit 2 (`models/common` + `task extract`) | ✅ done — guard renders fully textured |
 | Passivity toward Jak + personal retaliation, no alarm | ✅ done, verified in-game |
 | `crimson-blue-guard-attack-guards` manual trigger | ✅ done, verified in-game |
-| Death dissolve sequence (`die` state override + `merc-death-spawn 73` + `knocked-fatal?`) | ✅ done, verified in-game: solves the C++ `generic_merc_death` exit status 5 crash via direct GOAL particle dissolution loop, plays `"enemy-fizz"`, hides mesh, and keeps knocked-down guards flat on the ground |
+| Red guard clips and death (§3.3, §3.4) | ✅ done, smoke tests T2 and T3 |
 | City Peaceful patrol squads (2-3 members, formation navigation, adaptive speed, leader promotion) | not in this mod: City Peaceful ships in [`whozghiar/jak2-mod-peaceful-haven-city`](https://github.com/whozghiar/jak2-mod-peaceful-haven-city) |
 | Squad mutual defense & Faction friendly-fire immunity | ✅ friendly-fire immunity done: blue members & projectiles are fully immune to friendly fire; squad mutual defense is inert here, since no squad forms without City Peaceful |
 | Squad weapon loadout diversity | not in this mod: City Peaceful only |
@@ -297,7 +345,7 @@ custom art-group link path in `joint.gc`/`level.gc` is inert. The C++
 | City Insurrection — nickname-based district zoning (`city-level-name-at-pos` → `city-district-of-level`) | ✅ done: Slums (`ctysluma/b/c`) = blue unless toggled into the war zone, the selected war-zone districts = conflict, everything else = red — verified level names, no hardcoded coordinates; probes only the traffic-engine's linked `level-data-array` grids (never a raw `*level*` bsp pointer — that crashed on the `ctyport→ctyinda` transition) |
 | City Insurrection — **configurable war zone** (`*mod-city-conflict-mask*`) | ✅ done: `L3 + SELECT ▸ Mods ▸ crimson-blueguard-insurrection ▸ War zones` toggles any mix of Slums, Water Slums, Industrial (default), Port, Bazaars, Gardens, Main Town, Stadium and Palace, or All City; changing it re-zones and flushes the guards live |
 | City Insurrection — strict per-zone spawning (single-faction pools, faction by district) | ✅ done: `traffic-object-spawn` picks blue in the Slums, red in Loyalist districts, 70/30 (loyalists/insurgents) in the war zone; a district change is reconciled incrementally (`mod-city-guard-pool-reconcile`, ≤2 wrong-faction retirements per pool per frame) so the pool is always the right faction — no filtering, no wasted slots |
-| City Insurrection — war zone: no civilians/vehicles + dense guard battle | ✅ done: `want-count` for citizens (0–3), metalheads (8–10) and vehicles (11–19) forced to 0 in the war zone (drained by `kill-excess-once` + natural despawn); **two** guard pools — stock `crimson-guard-1` (`*mod-city-war-pool6-count*` 12) + the secondary `crimson-guard-0` (`*mod-city-war-pool4-count*` 10) — `inv-density-factor` 1.25 → 22 guards, 70/30, under the stock 64 nav ceiling; all restored on zone/mode change |
+| City Insurrection — war zone: no civilians/vehicles + dense guard battle | ✅ done: `want-count` for citizens (0–3), metalheads (8–10) and vehicles (11–19) forced to 0 in the war zone (drained by `kill-excess-once` + natural despawn); **two** guard pools — stock `crimson-guard-1` (`*mod-city-war-pool6-count*` 30) + the secondary `crimson-guard-0` (`*mod-city-war-pool4-count*` 30) — `inv-density-factor` 1.25 → 60 guards (about 40 fighting at once), 70/30; a pool's pooled slots raised from 20 to 40 (`TRAFFIC_INACTIVE_PER_TYPE`, §9.3); all restored on zone/mode change |
 | City Insurrection — Loyalist district police density | ✅ the stock `crimson-guard-1` pool is left **byte-for-byte vanilla** in Loyalist districts (base `want-count`, alert-scaled `target-count`) |
 | City Insurrection — autonomous inter-faction combat (`crimson-guard-insurrection-scan`) | ✅ done: red hunts blue / blue hunts red within **~150 m** (was 40 m) from `active` **and** `search`, full weapon AI, zero effect on Jak's wanted level; `find-nearest-enemy-guard` scans both trackers (the decomp's `citizen`/`vehicle` tracker aliases are swapped — guards are in `vehicle-tracker-array`) |
 | City Insurrection — alert-free zones (`increase-alert-level` choke + `set-alert-level 0`) | ✅ done: no alert can start or persist in the Slums **or** the war zone, from any source — hitting a red guard in the war zone raises nothing; only loyalist districts run the wanted system |
@@ -345,7 +393,7 @@ only verified level names (`level-info.gc`), never hardcoded map coordinates:
 |---|---|---|
 | **Blue — Slums (Rebel Stronghold)** | `ctysluma`, `ctyslumb`, `ctyslumc` | 100% lone blue guards, random weapons; alert-free safe haven |
 | **Red — Loyalist (Baron's districts)** | every district that is *not* the Slums or the selected war zone | 100% stock red/yellow Crimson Guards, **fully vanilla** density & policing toward Jak |
-| **Conflict — War Zone** | the districts toggled in `L3 + SELECT ▸ Mods ▸ crimson-blueguard-insurrection ▸ War zones` — **Industrial (`ctyinda/b`) by default**, or any mix of Slums / Water Slums / Port / Bazaars / Gardens / Main Town / Stadium / Palace, or All City | **22 guards** (`*mod-city-war-pool6-count*` 12 + `*mod-city-war-pool4-count*` 10), dynamic 70% loyalists / 30% insurgents, **no civilians, no metalheads, no vehicles**; the two factions fight each other on sight; alert-free |
+| **Conflict — War Zone** | the districts toggled in `L3 + SELECT ▸ Mods ▸ crimson-blueguard-insurrection ▸ War zones` — **Industrial (`ctyinda/b`) by default**, or any mix of Slums / Water Slums / Port / Bazaars / Gardens / Main Town / Stadium / Palace, or All City | **60 guards** (`*mod-city-war-pool6-count*` 30 + `*mod-city-war-pool4-count*` 30), dynamic 70% loyalists / 30% insurgents, **no civilians, no metalheads, no vehicles**; the two factions fight each other on sight; alert-free |
 
 When toggled on in the Mods menu:
 - **Configurable war zone** (`*mod-city-conflict-mask*`): the `War zones` sub-menu
@@ -361,12 +409,12 @@ When toggled on in the Mods menu:
   retires up to 2 wrong-faction guards per pool per frame while `spawn-all` refills with the new
   faction, so the street crossfades over ~1-2 s and a red guard never ends up patrolling the Slums
   (nor a blue guard a Loyalist district).
-- **War-Zone Guard Density (22 Active Combatants)** (`mod-city-insurrection-shape-guard-pools`):
-  Two guard pools are mobilized: Pool 6 (`crimson-guard-1`, `*mod-city-war-pool6-count*` 12) and
-  Pool 4 (`crimson-guard-0`, `*mod-city-war-pool4-count*` 10). Pool 7 (`crimson-guard-2`) can never
+- **War-Zone Guard Density (60 guards)** (`mod-city-insurrection-shape-guard-pools`):
+  Two guard pools are mobilized: Pool 6 (`crimson-guard-1`, `*mod-city-war-pool6-count*` 30) and
+  Pool 4 (`crimson-guard-0`, `*mod-city-war-pool4-count*` 30). Pool 7 (`crimson-guard-2`) can never
   spawn and is left off (§9.3). With `inv-density-factor` set to `1.25` (`*mod-city-war-density*`,
-  4x denser spacing than retail) and continuous `fast-spawn #t`, the battlefield keeps up to 22
-  simultaneous combatants.
+  4x denser spacing than retail) and continuous `fast-spawn #t`, about 40 of the 60 fight at once
+  (41 at most in smoke test T4).
 - **Dynamic Faction Balancing (70% Loyalists / 30% Insurgents):**
   Street-level real-time balancing ensures loyalist forces (red & yellow guards) maintain tactical superiority
   over the rebel forces.
@@ -442,7 +490,7 @@ sprite DMA path, not a `#f` dereference. Memory was not the constraint either (`
 
 | Knob | Was | Now | Where |
 |---|---|---|---|
-| Guards mobilized | 20+20+20 (really 40 — see pool 7 below) | `*mod-city-war-pool6-count*` 12 + `*mod-city-war-pool4-count*` 10 | `mod-city-insurrection.gc` |
+| Guards mobilized | 20+20+20 (really 40 — see pool 7 below) | `*mod-city-war-pool6-count*` 30 + `*mod-city-war-pool4-count*` 30 | `mod-city-insurrection.gc` |
 | `inv-density-factor` | 0.1 (50x retail) | `*mod-city-war-density*` 1.25 (the engine's own dense preset) | `mod-city-insurrection.gc` |
 | Red-guard re-arm | 0.2-0.5 s | 0.4-1.0 s | `guard.gc` `hostile:trans` |
 | Blue-guard re-arm | flat 0.2 s, same value for every guard | 0.4-1.0 s, randomized | `crimson-blue-guard.gc` |
@@ -453,6 +501,18 @@ Together that is roughly an order of magnitude fewer projectiles, explosions and
 in flight. The three count/density knobs are plain `define`s, so they can be raised from the REPL
 — `(set! *mod-city-war-pool6-count* 16)`, then leave the district and come back — to find this
 machine's ceiling.
+
+**The head count, measured.** A traffic type keeps at most 20 pooled (inactive) processes in
+stock (`add-reserved-process`, `traffic-engine.gc`); a guard deactivated past that number stays
+alive outside its pool, so a pool above 20 needs more slots: `TRAFFIC_INACTIVE_PER_TYPE` (40,
+`traffic-engine-h.gc`) sizes `inactive-object-array` (21 types x 40) and the cap. Stock want-counts
+are 15 at most, so stock traffic never reaches the new slots. The guard tracker also bounds a war:
+126 active objects and an int8 count of pooled ones (127) shared with the citizens' pools. Smoke
+runs of the war zone, 4 minutes each (scenarios 4 and 5 of `haven-city-rebellion_smoke.gc`):
+12 + 10 ran clean, 30 + 30 ran clean (41 fighting at once, 51 of a nav mesh's 128 nav-controls),
+40 + 40 crashed the game twice within 40 s with no GOAL error. One of five war runs at 30 + 30
+crashed right after `Load music danger9` as the war started, the signature of the entry crash
+described above, which the former 22 guards may share: not reproduced since.
 
 **The grenade launcher is now one implementation.** `crimson-blue-guard` used to carry its own
 `crimson-guard-method-214` override that was a verbatim copy of the parent's grenade branch minus
