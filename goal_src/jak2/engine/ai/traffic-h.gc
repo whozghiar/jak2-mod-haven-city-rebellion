@@ -111,8 +111,11 @@
 
 (declare-type nav-branch structure)
 (declare-type traffic-manager process)
+(declare-type citizen process-focusable)
 (declare-type crimson-guard process-focusable)
 (declare-type crimson-blue-guard crimson-guard)
+(declare-type crimson-guard-rider process-focusable)
+(declare-type crimson-blue-guard-rider crimson-guard-rider)
 
 ;; the *mod-city-*-hook* function pointers (need the forward-declared types above)
 ;; per-frame traffic shaping, called from traffic-manager::update (arg: traffic-manager)
@@ -134,6 +137,17 @@
 (define-extern *mod-city-guard-search-trans-hook* (function crimson-guard symbol))
 ;; #t => keep this guard-vs-guard traffic-target instead of clearing it (crimson-guard-method-220)
 (define-extern *mod-city-keep-guard-target-hook* (function process-focusable symbol))
+;; rider type spawned for guard vehicles (crimson-guard-rider vs crimson-blue-guard-rider)
+(define-extern *mod-city-guard-rider-type-hook* (function type))
+;; minimap-class a guard vehicle registers its icon with, so the dot on the minimap matches
+;; whoever the rider-type hook above put in the cockpit (`guard` 14 vs `blue-guard` 72)
+(define-extern *mod-city-guard-vehicle-icon-hook* (function uint))
+;; #t => block alert triggered by citizen being attacked/killed (arg: citizen)
+(define-extern *mod-city-citizen-alert-blocked-hook* (function citizen symbol))
+;; #t => block the CITY-WIDE alert a guard vehicle raises when Jak attacks it (arg: the vehicle).
+;; Only the alert is vetoed: the vehicle still takes its attacker as pursuit-target and fights
+;; back on its own -- see vehicle-guard.gc's vehicle-method-134.
+(define-extern *mod-city-vehicle-alert-blocked-hook* (function process-focusable symbol))
 
 ;; DECOMP BEGINS
 

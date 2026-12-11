@@ -1286,7 +1286,10 @@
     ;; bury the projectile pool and the explosion / distortion-sprite buffers. A suppressed shot
     ;; fires nothing at all -- the shoot animation still plays, which reads as the launcher
     ;; reloading.
-    ((and *mod-city-insurrection?*
+    ;; Rising Resistance: also a blue guard's grenade launcher in every mode (a blue guard exists only
+    ;; while one of the mod's modes is on), so the blue guards of City Peaceful and Blue guards lob
+    ;; grenades too, with the same cooldown.
+    ((and (or *mod-city-insurrection?* (type? this crimson-blue-guard))
           (= (-> this guard-type) 2)
           (time-elapsed? (-> this grenade-last-time) (seconds 2))
           )
@@ -2015,15 +2018,15 @@
     (let* ((s5-0 (-> self traffic-target-status))
            (gp-0 (as-type (handle->process (-> s5-0 handle)) process-focusable))
            )
-      ;; MOD crimson-blueguard-insurrection: also drop a `dead` guard-vs-guard target (and
-      ;; null the handle) so a war-zone guard doesn't idle in stop-and-shoot on a corpse.
-      ;; Gated -- OFF restores the stock inactive/disable-only test.
+      ;; MOD crimson-blueguard-insurrection / crimson-blueguard-peaceful: also drop a `dead`
+      ;; traffic target (and null the handle) so a guard doesn't idle in stop-and-shoot on a
+      ;; corpse. Gated -- both modes OFF restores the stock inactive/disable-only test.
       (if (or (focus-test? gp-0 inactive)
               (focus-test? gp-0 disable)
-              (and *mod-city-insurrection?* (focus-test? gp-0 dead)))
+              (and (or *mod-city-insurrection?* *mod-city-peaceful?*) (focus-test? gp-0 dead)))
           (begin
             (set! gp-0 (the-as process-focusable #f))
-            (when *mod-city-insurrection?*
+            (when (or *mod-city-insurrection?* *mod-city-peaceful?*)
               (set! (-> s5-0 handle) (the-as handle #f))
               )
             )

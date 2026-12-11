@@ -563,12 +563,13 @@
     (set! (-> traffic-want-counts 14) 7)
     (set! (-> traffic-want-counts 15) 7)
     (set! (-> traffic-want-counts 16) 7)
-    ;; MOD crimson-blueguard-insurrection: denser ambient guard-vehicle traffic (bike-guard
-    ;; slot 18, hellcat slot 19) for the faction war, but ONLY when the mod is enabled from
-    ;; Debug > Mods. OFF => retail want-counts 4 / 3. (This also seeds *traffic-want-count-base*,
-    ;; which mod-city-insurrection-update-traffic reads, so the OFF restore path is stock too.)
-    (set! (-> traffic-want-counts 18) (if *mod-city-insurrection?* 8 4))
-    (set! (-> traffic-want-counts 19) (if *mod-city-insurrection?* 8 3))
+    ;; MOD crimson-blueguard-insurrection / crimson-blueguard-peaceful: denser ambient
+    ;; guard-vehicle traffic (bike-guard slot 18, hellcat slot 19) for the faction war or the blue
+    ;; patrol squads, but ONLY while one of the two modes is on. OFF => retail want-counts 4 / 3.
+    ;; (This also seeds *traffic-want-count-base*, which mod-city-insurrection-update-traffic
+    ;; reads, so the OFF restore path is stock too.)
+    (set! (-> traffic-want-counts 18) (if (or *mod-city-insurrection?* *mod-city-peaceful?*) 8 4))
+    (set! (-> traffic-want-counts 19) (if (or *mod-city-insurrection?* *mod-city-peaceful?*) 8 3))
     (set! (-> traffic-want-counts 20) 0)
     (set! (-> traffic-want-counts 0) 15)
     (set! (-> traffic-want-counts 1) 15)

@@ -6,15 +6,16 @@
 ;; dgos: CWI
 
 ;; ================================================================================================
-;; Blue Crimson Guard mod -- "city mode" wiring manifest (CITY INSURRECTION variant).
+;; Haven City: Rising Resistance -- "city mode" wiring manifest.
 ;;
 ;; The shared traffic / guard engine files call the *mod-city-*-hook* function pointers declared
-;; in engine/ai/traffic-h.gc. THIS file is the only place a branch legitimately differs: it
-;; defines the two mode flags and points each hook var at a no-op / stock default OR, when City
-;; Insurrection is toggled on, at a mod-city-insurrection.gc function.
+;; in engine/ai/traffic-h.gc. THIS file defines the two mode flags and points each hook var at a
+;; dispatcher: City Insurrection's function (mod-city-insurrection.gc) while *mod-city-insurrection?*
+;; is on, City Peaceful's (mod-city-peaceful.gc) while *mod-city-peaceful?* is on, the stock default
+;; otherwise. The two modes exclude each other (the Mods menu switches the other one off), so at most
+;; one flag is on and every hook is exactly stock with both off.
 ;; ================================================================================================
 
-;; Both flags exist on every branch so the debug-menu pick-funcs can always clear the other one.
 (define *mod-city-peaceful?* #f)
 (define *mod-city-insurrection?* #f)
 
@@ -29,48 +30,57 @@
 (define-extern mod-ins-guard-activated? (function crimson-guard traffic-object-spawn-params symbol))
 (define-extern mod-ins-guard-activate (function traffic-tracker traffic-type handle))
 
-;; --- no-op / stock defaults ---------------------------------------------------------------------
+;; hook implementations pulled from mod-city-peaceful.gc (registered before this file in game.gp)
+(define-extern mod-pea-guard-activate (function traffic-tracker traffic-type handle))
+(define-extern mod-pea-blue-activated? (function crimson-blue-guard traffic-object-spawn-params symbol))
 
-(defun mod-city-hook-guard-spawn-blue? ((params traffic-object-spawn-params))
-  "default *mod-city-guard-spawn-blue-hook*: stock -> no blue guards."
-  #f
-  )
-
-(defun mod-city-hook-guard-activate ((this traffic-tracker) (ttype traffic-type))
-  "default *mod-city-guard-activate-hook*: stock -- take the next inactive process of this type."
-  (get-from-inactive-by-type this ttype)
-  )
-
-;; --- City Insurrection dispatch (flag-guarded so a toggle-off is exactly the stock behaviour) --
+;; --- shared hooks: each mode's answer while it is on, stock otherwise ---------------------------
 ;; mod-city-insurrection-update-traffic already checks *mod-city-insurrection?* internally (and
 ;; owns the one-shot restore path when it turns off), so it is wired directly.
 
-(defun mod-city-ins-guard-spawn-blue? ((params traffic-object-spawn-params))
-  (if *mod-city-insurrection?*
-      (mod-ins-guard-spawn-blue? params)
-      #f
-      )
+(defun mod-city-guard-spawn-blue? ((params traffic-object-spawn-params))
+  "*mod-city-guard-spawn-blue-hook*: should the traffic build this guard-pool process as a blue
+   guard? City Insurrection: its district rule (mod-ins-guard-spawn-blue?). City Peaceful: an
+   id-parity blue/red mix, about half of each pool. Both off: #f, a stock red guard every time."
+  (cond
+    (*mod-city-insurrection?* (mod-ins-guard-spawn-blue? params))
+    (*mod-city-peaceful?* (logtest? (-> params id) 1))
+    (else #f)
+    )
   )
 
-(defun mod-city-ins-guard-activate ((this traffic-tracker) (ttype traffic-type))
-  (if *mod-city-insurrection?*
-      (mod-ins-guard-activate this ttype)
-      (mod-city-hook-guard-activate this ttype)
-      )
+(defun mod-city-guard-activate ((this traffic-tracker) (ttype traffic-type))
+  "*mod-city-guard-activate-hook*: which inactive guard process the traffic sends out next.
+   City Insurrection: its faction balance; City Peaceful: a blue one first, for its squads; both
+   off: the stock pick, the next inactive process of this type."
+  (cond
+    (*mod-city-insurrection?* (mod-ins-guard-activate this ttype))
+    (*mod-city-peaceful?* (mod-pea-guard-activate this ttype))
+    (else (get-from-inactive-by-type this ttype))
+    )
   )
+
+(defun mod-city-blue-activated? ((this crimson-blue-guard) (params traffic-object-spawn-params))
+  "*mod-city-blue-activated-hook*: a blue guard was just activated. City Insurrection takes it
+   over (#t ends the stock activation); City Peaceful makes a fresh ambient leader form a patrol
+   squad and returns #f so the stock lone-guard activation still runs. Both off: #f."
+  (cond
+    (*mod-city-insurrection?* (mod-ins-blue-activated? this params))
+    (*mod-city-peaceful?* (mod-pea-blue-activated? this params))
+    (else #f)
+    )
+  )
+
+;; --- City Insurrection dispatch (flag-guarded so a toggle-off is exactly the stock behaviour) --
 
 (defun mod-city-ins-alert-blocked? ()
+  "*mod-city-alert-blocked-hook*: City Insurrection's alert-free zones; #f (alerts rise) otherwise."
   (and *mod-city-insurrection?* (mod-ins-alert-blocked?))
   )
 
-(defun mod-city-ins-blue-activated? ((this crimson-blue-guard) (params traffic-object-spawn-params))
-  (if *mod-city-insurrection?*
-      (mod-ins-blue-activated? this params)
-      #f
-      )
-  )
-
 (defun mod-city-ins-guard-activated? ((this crimson-guard) (params traffic-object-spawn-params))
+  "*mod-city-guard-activated-hook*: a red guard was just activated; City Insurrection may take it
+   over (#t). #f otherwise: the stock activation."
   (if *mod-city-insurrection?*
       (mod-ins-guard-activated? this params)
       #f
@@ -78,6 +88,8 @@
   )
 
 (defun mod-city-ins-guard-active-trans ((this crimson-guard))
+  "*mod-city-guard-active-trans-hook*: City Insurrection's per-frame enemy scan in a guard's
+   active state; nothing otherwise."
   (when *mod-city-insurrection?*
     (mod-ins-guard-active-trans this)
     )
@@ -85,21 +97,64 @@
   )
 
 (defun mod-city-ins-guard-search-trans ((this crimson-guard))
+  "*mod-city-guard-search-trans-hook*: City Insurrection's per-frame scan in a guard's search
+   state; #f (no change) otherwise."
   (and *mod-city-insurrection?* (mod-ins-guard-search-trans this))
   )
 
 (defun mod-city-ins-keep-guard-target? ((p process-focusable))
+  "*mod-city-keep-guard-target-hook*: City Insurrection keeps a guard-vs-guard target; #f otherwise."
   (and *mod-city-insurrection?* (mod-ins-keep-guard-target? p))
+  )
+
+;; --- City Peaceful dispatch (flag-guarded so a toggle-off is exactly the stock behaviour) ------
+
+(defun mod-city-pea-guard-rider-type ()
+  "*mod-city-guard-rider-type-hook*: blue guard vehicle rider when City Peaceful is active; stock red otherwise."
+  (if *mod-city-peaceful?*
+      crimson-blue-guard-rider
+      crimson-guard-rider
+      )
+  )
+
+(defun mod-city-pea-guard-vehicle-icon ()
+  "*mod-city-guard-vehicle-icon-hook*: blue minimap dot for guard vehicles while City Peaceful is
+   active -- the exact counterpart of mod-city-pea-guard-rider-type above, so a hellcat / guard-bike
+   flown by a `crimson-blue-guard-rider` reads blue instead of red. Stock red dot otherwise."
+  (if *mod-city-peaceful?*
+      (the-as uint (minimap-class blue-guard))
+      (the-as uint (minimap-class guard))
+      )
+  )
+
+(defun mod-city-pea-vehicle-alert-blocked? ((this process-focusable))
+  "*mod-city-vehicle-alert-blocked-hook*: while City Peaceful is active, shooting or ramming a
+   guard vehicle no longer puts the whole city on alert. The attacked vehicle alone reacts: its
+   vehicle-method-134 still records Jak as pursuit-target and raises its own `alert` flag, which is
+   what drives active:post -> vehicle-guard-method-150 -> vehicle-method-108 (in-pursuit) ->
+   hostile -> stop-and-shoot. Nothing is broadcast, so every other guard keeps patrolling."
+  this
+  *mod-city-peaceful?*
+  )
+
+(defun mod-city-pea-citizen-alert-blocked? ((this citizen))
+  "*mod-city-citizen-alert-blocked-hook*: when City Peaceful is active, citizens (civilians)
+   do not trigger city alerts when killed or attacked. Guards still trigger alerts normally."
+  (and *mod-city-peaceful?* (not (type? this crimson-guard)))
   )
 
 ;; --- install -----------------------------------------------------------------------------------
 
 (define *mod-city-traffic-update-hook* mod-city-insurrection-update-traffic)
-(define *mod-city-guard-spawn-blue-hook* (the-as (function object symbol) mod-city-ins-guard-spawn-blue?))
-(define *mod-city-guard-activate-hook* (the-as (function object traffic-type handle) mod-city-ins-guard-activate))
+(define *mod-city-guard-spawn-blue-hook* (the-as (function object symbol) mod-city-guard-spawn-blue?))
+(define *mod-city-guard-activate-hook* (the-as (function object traffic-type handle) mod-city-guard-activate))
 (define *mod-city-alert-blocked-hook* mod-city-ins-alert-blocked?)
-(define *mod-city-blue-activated-hook* (the-as (function crimson-blue-guard object symbol) mod-city-ins-blue-activated?))
+(define *mod-city-blue-activated-hook* (the-as (function crimson-blue-guard object symbol) mod-city-blue-activated?))
 (define *mod-city-guard-activated-hook* (the-as (function crimson-guard object symbol) mod-city-ins-guard-activated?))
 (define *mod-city-guard-active-trans-hook* mod-city-ins-guard-active-trans)
 (define *mod-city-guard-search-trans-hook* mod-city-ins-guard-search-trans)
 (define *mod-city-keep-guard-target-hook* mod-city-ins-keep-guard-target?)
+(define *mod-city-guard-rider-type-hook* mod-city-pea-guard-rider-type)
+(define *mod-city-guard-vehicle-icon-hook* mod-city-pea-guard-vehicle-icon)
+(define *mod-city-citizen-alert-blocked-hook* mod-city-pea-citizen-alert-blocked?)
+(define *mod-city-vehicle-alert-blocked-hook* mod-city-pea-vehicle-alert-blocked?)

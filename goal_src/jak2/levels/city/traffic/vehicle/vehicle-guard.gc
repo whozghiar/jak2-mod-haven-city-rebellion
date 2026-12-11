@@ -798,7 +798,13 @@
   "Stubbed"
   (set! (-> this pursuit-target) (process->handle arg0))
   (logior! (-> this flags) (rigid-body-object-flag alert))
-  (vehicle-method-111 this 2 (the-as target arg0))
+  ;; The two lines above are this vehicle's OWN reaction -- they are what makes active:post run
+  ;; vehicle-guard-method-150 -> vehicle-method-108 -> hostile -> stop-and-shoot. Only the
+  ;; city-wide alert below is optional, so a mode that vetoes it gets a lone retaliating gunship
+  ;; instead of a whole city turning hostile. Default hook returns #f (retail behaviour).
+  (when (not (*mod-city-vehicle-alert-blocked-hook* this))
+    (vehicle-method-111 this 2 (the-as target arg0))
+    )
   0
   (none)
   )
@@ -885,7 +891,7 @@
   )
 
 (defmethod vehicle-method-137 ((this vehicle-guard) (arg0 traffic-object-spawn-params))
-  (vehicle-rider-spawn this crimson-guard-rider arg0)
+  (vehicle-rider-spawn this (*mod-city-guard-rider-type-hook*) arg0)
   0
   (none)
   )
@@ -956,8 +962,12 @@
   )
 
 (defmethod vehicle-method-128 ((this vehicle-guard))
+  ;; icon class comes from the hook so the dot matches the rider the traffic engine put aboard
+  ;; (`guard` 14 red / `blue-guard` 72 blue) -- see *mod-city-guard-rider-type-hook* in method 137.
   (if (not (-> this minimap))
-      (set! (-> this minimap) (add-icon! *minimap* this (the-as uint 14) (the-as int #f) (the-as vector #t) 0))
+      (set! (-> this minimap)
+            (add-icon! *minimap* this (*mod-city-guard-vehicle-icon-hook*) (the-as int #f) (the-as vector #t) 0)
+            )
       )
   ((method-of-type vehicle vehicle-method-128) this)
   (none)
