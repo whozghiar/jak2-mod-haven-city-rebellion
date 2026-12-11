@@ -5,6 +5,9 @@
 ;; name in dgo: guard
 ;; dgos: CWI
 
+(declare-type crimson-blue-guard crimson-guard)
+(declare-type vehicle-grenade projectile-bounce)
+
 ;; DECOMP BEGINS
 
 (defskelgroup skel-crimson-guard crimson-guard crimson-guard-lod0-jg -1
@@ -279,6 +282,10 @@
    (traffic-target-status    traffic-target-status  :inline)
    (minimap                  connection-minimap)
    (other-side               symbol)
+   ;; MOD crimson-blueguard-insurrection: last time this guard's grenade launcher (guard-type 2)
+   ;; actually fired. Appended at the very end of the type, so every retail field keeps its
+   ;; offset; `crimson-blue-guard` inherits it. See crimson-guard-method-214.
+   (grenade-last-time        time-frame)
    )
   (:state-methods
     get-up-front
@@ -486,16 +493,100 @@
   "Handles various events for the enemy
    @TODO - unsure if there is a pattern for the events and this should have a more specific name"
   (case arg2
+    (('touched 'touch)
+     ;; MOD crimson-blueguard-insurrection: melee-on-touch between warring guards. Gated --
+     ;; with *mod-city-insurrection?* #f this case just chains to the stock citizen handler
+     ;; (line below), exactly like the stock `else` arm would for an unmatched event, and the
+     ;; collide-shapes never emit `event-self 'touched` anyway (see the gated cshape inits).
+     (when *mod-city-insurrection?*
+     (let ((touch-entry (-> arg3 param 0))
+           (other-proc (the-as process-focusable (as-type arg0 process-focusable))))
+       (when (and touch-entry other-proc)
+         (when (and (focus-test? this dangerous)
+                    (not (logtest? (-> other-proc focus-status) (focus-status disable dead ignore grabbed)))
+                    ;; Do not attack friendly guards (same faction)
+                    (not (and (type-type? (-> this type) crimson-guard)
+                              (type-type? (-> other-proc type) crimson-guard)
+                              (if (type-type? (-> this type) crimson-blue-guard)
+                                  (type-type? (-> other-proc type) crimson-blue-guard)
+                                  (not (type-type? (-> other-proc type) crimson-blue-guard)))))
+                    ;; Blue rebel guards do not hit peaceful Jak with melee strikes
+                    (not (and (type-type? (-> this type) crimson-blue-guard)
+                              (= other-proc *target*)
+                              (not (logtest? (-> this flags) (citizen-flag hostile)))))
+                    ((method-of-type touching-shapes-entry prims-touching-action?)
+                     (the-as touching-shapes-entry touch-entry)
+                     (-> this root)
+                     (collide-action deadly)
+                     (collide-action)
+                     )
+                    )
+           (let ((a3-2 (if ((method-of-type touching-shapes-entry prims-touching-action?)
+                            (the-as touching-shapes-entry touch-entry)
+                            (-> this root)
+                            (collide-action persistent-attack)
+                            (collide-action)
+                            )
+                           (-> this persistent-attack-id)
+                           (-> this attack-id)
+                           )
+                       )
+                 )
+             (send-event other-proc 'attack touch-entry (static-attack-info ((id a3-2)
+                                                                            (shove-back (-> this enemy-info attack-shove-back))
+                                                                            (shove-up (-> this enemy-info attack-shove-up))
+                                                                            (mode (-> this enemy-info attack-mode))
+                                                                            (damage (the float (-> this enemy-info attack-damage)))
+                                                                            (knock (knocked-type knocked-type-4))
+                                                                            )
+                                                                           )
+                         )
+             (enemy-method-105 this other-proc)
+             )
+           )
+         )
+       )
+     ) ;; end (when *mod-city-insurrection?*)
+     ((method-of-type citizen general-event-handler) this arg0 arg1 arg2 arg3)
+     )
     (('hit 'hit-flinch 'hit-knocked)
      (speech-control-method-13 *speech-control* (the-as handle this))
      (logior! (-> this flags) (citizen-flag hostile))
-     (let ((s1-0 (the-as process (as-type (handle->process (-> this incoming attacker-handle)) process-focusable))))
+     (let ((s1-0 (the-as process-focusable (as-type (handle->process (-> this incoming attacker-handle)) process-focusable))))
        (when s1-0
-         (speech-control-method-12 *speech-control* this (speech-type speech-type-11))
-         (trigger-alert this 1 (the-as target s1-0))
+         (cond
+           ((type-type? (-> s1-0 type) crimson-blue-guard)
+            ;; Hit by blue rebel guard in inter-faction skirmish:
+            ;; Target the blue guard directly and retaliate WITHOUT triggering city alarm against Jak!
+            (set! (-> this traffic-target-status handle) (process->handle s1-0))
+            (try-update-focus (-> this focus) s1-0 this)
+            (go-hostile this)
+            )
+           (else
+            (speech-control-method-12 *speech-control* this (speech-type speech-type-11))
+            (trigger-alert this 1 (the-as target s1-0))
+            )
+           )
          )
        )
      ((method-of-type nav-enemy general-event-handler) this arg0 arg1 arg2 arg3)
+     )
+    (('traffic-activate)
+     ;; MOD crimson-blueguard-insurrection: bake the guard's faction/role at activation.
+     ;; Gated -- OFF routes 'traffic-activate exactly like stock (no crimson-guard case =>
+     ;; the `else` arm => citizen general-event-handler, whose return value is preserved).
+     (let ((params (the-as traffic-object-spawn-params (-> arg3 param 0))))
+       (cond
+         (*mod-city-insurrection?*
+          ((method-of-type citizen general-event-handler) this arg0 arg1 arg2 arg3)
+          (*mod-city-guard-activated-hook* this params)
+          #t
+          )
+         (else
+          ((method-of-type citizen general-event-handler) this arg0 arg1 arg2 arg3)
+          )
+         )
+       )
      )
     (('event-death)
      (if (zero? (-> this hit-points))
@@ -503,9 +594,11 @@
          )
      )
     (('bouncing-off)
-     (when (or (and (-> this next-state) (= (-> this next-state name) 'active))
-               (and (-> this next-state) (= (-> this next-state name) 'wait))
-               )
+     (when (and (or (and (-> this next-state) (= (-> this next-state name) 'active))
+                    (and (-> this next-state) (= (-> this next-state name) 'wait))
+                    )
+                (or (not *mod-city-insurrection?*) (= arg0 *target*))
+                )
        (speech-control-method-12 *speech-control* this (speech-type speech-type-14))
        (go (method-of-object this close-attack-active))
        )
@@ -1181,33 +1274,151 @@
   )
 
 (defmethod crimson-guard-method-214 ((this crimson-guard))
-  (let* ((s4-0 (-> this target-pos-predict-miss))
-         (s5-0 (vector<-cspace! (new 'stack-no-clear 'vector) (-> this node-list data 14)))
-         (v1-2 (vector<-cspace! (new 'stack-no-clear 'vector) (-> this node-list data 15)))
-         (v1-3 (vector-normalize! (vector-! (new 'stack-no-clear 'vector) s4-0 v1-2) 1.0))
-         (s4-1 (new 'stack-no-clear 'projectile-init-by-other-params))
+  (cond
+    ;; MOD crimson-blueguard-insurrection: guard-type 2 = grenade launcher (parabolic
+    ;; vehicle-grenade). Gated -- OFF, a guard-type-2 guard falls through to the stock
+    ;; `else` (verbatim retail guard-shot laser bolt), so stock is unchanged.
+    ;;
+    ;; Same implementation and same 2-second cooldown as the sibling branches
+    ;; (jak2/features/crimson-blueguard/{peaceful,crimson-redguard-behavior}, where it lives on
+    ;; crimson-blue-guard). The cooldown is not cosmetic: `gun-shoot` re-arms every 0.4-1.0s in
+    ;; the war zone, so without it a single guard lobs a grenade a second, and two dozen of them
+    ;; bury the projectile pool and the explosion / distortion-sprite buffers. A suppressed shot
+    ;; fires nothing at all -- the shoot animation still plays, which reads as the launcher
+    ;; reloading.
+    ((and *mod-city-insurrection?*
+          (= (-> this guard-type) 2)
+          (time-elapsed? (-> this grenade-last-time) (seconds 2))
+          )
+     (set-time! (-> this grenade-last-time))
+     (let* ((target-pos (-> this target-pos-predict-miss))
+            (muzzle (vector<-cspace! (new 'stack-no-clear 'vector) (-> this node-list data 14)))
+            (traj (new 'stack-no-clear 'traj3d-params))
+            (a1-1 (new 'stack-no-clear 'projectile-init-by-other-params))
+            )
+       (set! (-> traj src quad) (-> muzzle quad))
+       (set! (-> traj dest quad) (-> target-pos quad))
+       (set! (-> traj initial-tilt) 8192.0)
+       (set! (-> traj gravity) 184320.0)
+       (set! (-> a1-1 ent) (-> this entity))
+       (set! (-> a1-1 charge) 1.0)
+       (set! (-> a1-1 options) (projectile-options))
+       (set! (-> a1-1 notify-handle) (process->handle this))
+       (set! (-> a1-1 owner-handle) (the-as handle #f))
+       (set! (-> a1-1 ignore-handle) (process->handle this))
+       (let* ((gi *game-info*)
+              (atk-id (+ (-> gi attack-id) 1)))
+         (set! (-> gi attack-id) atk-id)
+         (set! (-> a1-1 attack-id) atk-id)
          )
-    (set! (-> s4-1 ent) (-> this entity))
-    (set! (-> s4-1 charge) 1.0)
-    (set! (-> s4-1 options) (projectile-options))
-    (set! (-> s4-1 notify-handle) (process->handle this))
-    (set! (-> s4-1 owner-handle) (the-as handle #f))
-    (set! (-> s4-1 ignore-handle) (process->handle this))
-    (let* ((a0-13 *game-info*)
-           (a1-12 (+ (-> a0-13 attack-id) 1))
+       (set! (-> a1-1 timeout) (seconds 4))
+       (set! (-> a1-1 pos quad) (-> muzzle quad))
+       (cond
+         ((traj3d-calc-initial-velocity-using-tilt traj)
+          (set! (-> a1-1 vel quad) (-> traj initial-velocity quad))
+          )
+         (else
+           ;; no solution for the requested tilt (target too far / straight overhead): fall back
+           ;; to a plain lobbed throw along the line of fire so the guard still shoots something.
+           (let ((dir (vector-! (new 'stack-no-clear 'vector) target-pos muzzle)))
+             (vector-normalize! dir 102400.0)
+             (+! (-> dir y) 40960.0)
+             (set! (-> a1-1 vel quad) (-> dir quad))
+             )
            )
-      (set! (-> a0-13 attack-id) a1-12)
-      (set! (-> s4-1 attack-id) a1-12)
-      )
-    (set! (-> s4-1 timeout) (seconds 4))
-    (set! (-> s4-1 pos quad) (-> s5-0 quad))
-    (set! (-> s4-1 vel quad) (-> v1-3 quad))
-    (vector-normalize! (-> s4-1 vel) 819200.0)
-    (spawn-projectile guard-shot s4-1 this *default-dead-pool*)
+         )
+       (spawn-projectile vehicle-grenade a1-1 this *default-dead-pool*)
+       )
+     )
+    ((and *mod-city-insurrection?* (= (-> this guard-type) 2))
+     ;; launcher on cooldown -- the animation plays, no projectile leaves the muzzle.
+     0
+     )
+    (else
+     ;; Standard rifle (guard-type 1) or fallback: fire laser bolt
+     (let* ((s4-0 (-> this target-pos-predict-miss))
+            (s5-0 (vector<-cspace! (new 'stack-no-clear 'vector) (-> this node-list data 14)))
+            (v1-2 (vector<-cspace! (new 'stack-no-clear 'vector) (-> this node-list data 15)))
+            (v1-3 (vector-normalize! (vector-! (new 'stack-no-clear 'vector) s4-0 v1-2) 1.0))
+            (s4-1 (new 'stack-no-clear 'projectile-init-by-other-params))
+            )
+       (set! (-> s4-1 ent) (-> this entity))
+       (set! (-> s4-1 charge) 1.0)
+       (set! (-> s4-1 options) (projectile-options))
+       (set! (-> s4-1 notify-handle) (process->handle this))
+       (set! (-> s4-1 owner-handle) (the-as handle #f))
+       (set! (-> s4-1 ignore-handle) (process->handle this))
+       (let* ((a0-13 *game-info*)
+              (a1-12 (+ (-> a0-13 attack-id) 1))
+              )
+         (set! (-> a0-13 attack-id) a1-12)
+         (set! (-> s4-1 attack-id) a1-12)
+         )
+       (set! (-> s4-1 timeout) (seconds 4))
+       (set! (-> s4-1 pos quad) (-> s5-0 quad))
+       (set! (-> s4-1 vel quad) (-> v1-3 quad))
+       (vector-normalize! (-> s4-1 vel) 819200.0)
+       (spawn-projectile guard-shot s4-1 this *default-dead-pool*)
+       )
+     )
     )
   0
   (none)
   )
+
+
+(defun find-nearest-enemy-guard ((from-guard process-focusable) (search-blue? symbol) (max-dist float))
+  "Find the nearest opposing guard within max-dist in ambient traffic.
+   If search-blue? is true, searches for a crimson-blue-guard; if false, a red crimson-guard.
+   NOTE: the traffic-engine's two trackers are named backwards in the decomp -- `vehicle-tracker-array`
+   is the one that actually holds pedestrians and guards (traffic-types 0..10), `citizen-tracker-array`
+   holds vehicles (11..20). We scan BOTH `tracker-array` slots so this is robust regardless."
+  (let ((best-proc (the-as process-focusable #f))
+        (best-dist max-dist)
+        (from-pos (-> from-guard root trans))
+        (engine (if (and from-guard (type-type? (-> from-guard type) citizen))
+                    (-> (the-as citizen from-guard) controller traffic)
+                    *traffic-engine*
+                    )
+                )
+        )
+    (when engine
+      (dotimes (tk 2)
+        (let ((tracker (-> engine tracker-array tk)))
+          (dotimes (i (the-as int (-> tracker active-object-count)))
+            (let ((proc (as-type (handle->process (-> tracker active-object-list i)) process-focusable)))
+              (when (and proc
+                         (!= proc from-guard)
+                         (not (focus-test? proc dead inactive disable))
+                         )
+                (let ((is-blue? (type-type? (-> proc type) crimson-blue-guard))
+                      (is-red? (and (type-type? (-> proc type) crimson-guard)
+                                    (not (type-type? (-> proc type) crimson-blue-guard))))
+                      )
+                  (when (or (and search-blue? is-blue?)
+                            (and (not search-blue?) is-red?))
+                    (let ((d (vector-vector-distance from-pos (-> proc root trans))))
+                      (when (< d best-dist)
+                        (set! best-dist d)
+                        (set! best-proc proc)
+                        )
+                      )
+                    )
+                  )
+                )
+              )
+            )
+          )
+        )
+      )
+    best-proc
+    )
+  )
+
+;; NOTE (Blue Crimson Guard mod): crimson-guard-insurrection-scan (the autonomous inter-faction
+;; acquisition helper) moved to levels/city/traffic/citizen/mod-city-insurrection.gc. This file
+;; reaches it through the *mod-city-guard-*-trans-hook* function pointers (engine/ai/traffic-h.gc);
+;; find-nearest-enemy-guard above stays here (generic, extern'd in traffic-h.gc).
 
 (defstate active (crimson-guard)
   :virtual #t
@@ -1241,6 +1452,12 @@
           (go-hostile self)
           )
         )
+      )
+    ;; Blue Crimson Guard mod: per-frame active-state scan (City Insurrection hunts the opposing
+    ;; faction on sight in the war zone). No-op by default. Settle 0.5s after entering `active`
+    ;; first so guards don't lock on mid-spawn.
+    (when (time-elapsed? (-> self state-time) (seconds 0.5))
+      (*mod-city-guard-active-trans-hook* self)
       )
     )
   )
@@ -1452,7 +1669,12 @@
           (logclear! (-> this enemy-flags) (enemy-flag multi-focus))
           (let ((v1-21 (the-as process (as-type (handle->process (-> this traffic-target-status handle)) process-focusable)))
                 )
-            (if (and v1-21 (!= (-> v1-21 type) target))
+            (if (and v1-21
+                     (!= (-> v1-21 type) target)
+                     ;; Blue Crimson Guard mod: keep a guard-vs-guard traffic-target (City
+                     ;; Insurrection war zone) instead of clearing it here. Default hook -> #f.
+                     (not (*mod-city-keep-guard-target-hook* (the-as process-focusable v1-21)))
+                     )
                 (set! (-> this traffic-target-status handle) (the-as handle #f))
                 )
             )
@@ -1526,6 +1748,17 @@
              (set! (-> this target-y-angle)
                    (deg-diff (quaternion-y-angle (-> this root quat)) (vector-y-angle (-> this target-self)))
                    )
+             (when (and *mod-city-insurrection?* (or (= (-> this guard-type) 1) (= (-> this guard-type) 2)))
+               (let ((dist (if (= (-> this guard-type) 2) 36864.0 26624.0))
+                     (angle (+ (vector-y-angle (-> this target-self)) (* 182.04445 45.0 (the float (logand (-> this traffic-id) 7))))))
+                 (set-vector! (-> this move-position)
+                              (+ (-> this target-pos x) (* dist (sin angle)))
+                              (-> this target-pos y)
+                              (+ (-> this target-pos z) (* dist (cos angle)))
+                              1.0
+                              )
+                 )
+               )
              )
             (else
               (set! (-> this traffic-target-status handle) (the-as handle #f))
@@ -1616,6 +1849,13 @@
   :trans (behavior ()
     (-> self target-flags)
     (crimson-guard-method-220 self)
+    ;; Blue Crimson Guard mod: an optional city-mode library may re-acquire a foe here (City
+    ;; Insurrection: don't let a guard idle in `search` after losing an opposing-faction target in
+    ;; the war zone). 'idle => the hook applies but found nothing, so drop back to patrol.
+    (case (*mod-city-guard-search-trans-hook* self)
+      (('idle) (go-virtual active))
+      (else 0)
+      )
     (cond
       ((logtest? (-> self target-flags) 1)
        (speech-control-method-12 *speech-control* self (speech-type speech-type-3))
@@ -1775,8 +2015,18 @@
     (let* ((s5-0 (-> self traffic-target-status))
            (gp-0 (as-type (handle->process (-> s5-0 handle)) process-focusable))
            )
-      (if (or (focus-test? gp-0 inactive) (focus-test? gp-0 disable))
-          (set! gp-0 (the-as process-focusable #f))
+      ;; MOD crimson-blueguard-insurrection: also drop a `dead` guard-vs-guard target (and
+      ;; null the handle) so a war-zone guard doesn't idle in stop-and-shoot on a corpse.
+      ;; Gated -- OFF restores the stock inactive/disable-only test.
+      (if (or (focus-test? gp-0 inactive)
+              (focus-test? gp-0 disable)
+              (and *mod-city-insurrection?* (focus-test? gp-0 dead)))
+          (begin
+            (set! gp-0 (the-as process-focusable #f))
+            (when *mod-city-insurrection?*
+              (set! (-> s5-0 handle) (the-as handle #f))
+              )
+            )
           )
       (cond
         ((not gp-0)
@@ -1809,21 +2059,33 @@
                    )
                )
               (else
-                (if (and (< (-> self target-self-xz-dist) 16384.0)
-                         (and (< (fabs (-> self target-y-angle)) 7281.778)
-                              (and gp-0 (not (logtest? (-> gp-0 focus-status) (focus-status disable dead ignore grabbed))))
-                              (logtest? (-> self flags) (citizen-flag target-in-sight))
-                              )
-                         )
-                    (go-virtual close-attack)
-                    )
+                (when (not *mod-city-insurrection?*)
+                  (if (and (< (-> self target-self-xz-dist) 16384.0)
+                           (and (< (fabs (-> self target-y-angle)) 7281.778)
+                                (and gp-0 (not (logtest? (-> gp-0 focus-status) (focus-status disable dead ignore grabbed))))
+                                (logtest? (-> self flags) (citizen-flag target-in-sight))
+                                )
+                           )
+                      (go-virtual close-attack)
+                      )
+                  )
                 (let ((v1-78 (-> self guard-type)))
                   (cond
-                    ((= v1-78 1)
+                    ;; MOD crimson-blueguard-insurrection: guard-type 2 shares the ranged
+                    ;; branch. Gated -- OFF, guard-type 2 falls to the stock `(zero? v1-78)` /
+                    ;; default arms exactly as retail.
+                    ((or (= v1-78 1) (and *mod-city-insurrection?* (= v1-78 2)))
                      (when (and (< (-> self target-self-xz-dist) 163840.0)
-                                (or (< 40960.0 (-> self target-self-xz-dist)) (>= 2 (the-as int (-> self focus aware))))
+                                (or (< 40960.0 (-> self target-self-xz-dist))
+                                    *mod-city-insurrection?*
+                                    (>= 2 (the-as int (-> self focus aware))))
                                 )
-                       (if (and (time-elapsed? (-> self state-time) (the int (* 300.0 (rnd-float-range self 1.0 3.0))))
+                       ;; MOD crimson-blueguard-insurrection: guards re-arm faster in the war
+                       ;; zone than the retail 1.0-3.0s, but 0.2-0.5s x ~24 guards was roughly
+                       ;; ten volleys a second city-wide -- far more projectiles, explosions and
+                       ;; distortion sprites than the buffers behind them can carry. 0.4-1.0s
+                       ;; still reads as a firefight. Gated -- OFF is the retail 1.0-3.0s.
+                       (if (and (time-elapsed? (-> self state-time) (the int (* 300.0 (rnd-float-range self (if *mod-city-insurrection?* 0.4 1.0) (if *mod-city-insurrection?* 1.0 3.0)))))
                                 (logtest? (-> self flags) (citizen-flag target-in-sight))
                                 )
                            (go-virtual gun-shoot)
@@ -1858,7 +2120,8 @@
       (init-vf0-vector)
       (the-as process-focusable (handle->process (-> self focus handle)))
       (let ((v1-5 (new 'stack-no-clear 'vector)))
-        (if (< 32768.0 (-> self target-self-xz-dist))
+        (if (or (and *mod-city-insurrection?* (or (= (-> self guard-type) 1) (= (-> self guard-type) 2)))
+                (< 32768.0 (-> self target-self-xz-dist)))
             (set! (-> v1-5 quad) (-> self move-position quad))
             (set! (-> v1-5 quad) (-> self traffic-target-status position quad))
             )
@@ -1923,6 +2186,9 @@
   :virtual #t
   :event enemy-event-handler
   :enter (behavior ()
+    (when *mod-city-insurrection?*
+      (go-virtual gun-shoot)
+      )
     (logior! (-> self enemy-flags) (enemy-flag lock-focus))
     (logior! (-> self focus-status) (focus-status dangerous))
     (let ((v1-4 self))
@@ -2038,14 +2304,16 @@
           (set! (-> self miss-amount) (lerp-scale 0.0 16384.0 (-> self target-self-dist) 40960.0 122880.0))
           (set! (-> self miss-amount) 16384.0)
           )
-        (if (and (< (-> self target-self-xz-dist) 16384.0)
-                 (and (< (fabs (-> self target-y-angle)) 7281.778)
-                      gp-0
-                      (not (logtest? (-> gp-0 focus-status) (focus-status disable dead ignore grabbed)))
-                      )
-                 )
-            (go-virtual close-attack)
-            )
+        (when (not *mod-city-insurrection?*)
+          (if (and (< (-> self target-self-xz-dist) 16384.0)
+                   (and (< (fabs (-> self target-y-angle)) 7281.778)
+                        gp-0
+                        (not (logtest? (-> gp-0 focus-status) (focus-status disable dead ignore grabbed)))
+                        )
+                   )
+              (go-virtual close-attack)
+              )
+          )
         (if (and (time-elapsed? (-> self state-time) (seconds 1))
                  (or (not (logtest? (-> self flags) (citizen-flag target-in-sight)))
                      (< 184320.0 (-> self target-self-xz-dist))
@@ -2086,7 +2354,9 @@
     (label cfg-10)
     (when v1-35
       (set-time! (-> self state-time))
-      (let ((gp-0 3))
+      ;; MOD crimson-blueguard-insurrection: single shot for grenade launcher (guard-type 2),
+      ;; shorter 2+1 burst for rifle. Gated -- OFF keeps the stock 3+1 burst for every guard.
+      (let ((gp-0 (if *mod-city-insurrection?* (if (= (-> self guard-type) 2) 0 2) 3)))
         (until #f
           (ja-channel-push! 1 (seconds 0.1))
           (ja-no-eval :group! (-> self draw art-group data (-> self anim-shoot 1 anim-index)) :num! min)
@@ -3470,6 +3740,12 @@
       (set! (-> s5-0 backup-collide-with) (-> v1-21 prim-core collide-with))
       )
     (set! (-> s5-0 max-iteration-count) (the-as uint 3))
+    ;; MOD crimson-blueguard-insurrection: route collide-shape touches through this guard's
+    ;; general-event-handler ('touched) for inter-faction melee. Gated -- OFF, stock guards
+    ;; never emit 'touched (retail leaves event-self unset).
+    (when *mod-city-insurrection?*
+      (set! (-> s5-0 event-self) 'touched)
+      )
     (set! (-> this root) s5-0)
     )
   0
@@ -3584,6 +3860,14 @@
   (let ((t9-0 (method-of-type citizen citizen-init!)))
     (t9-0 this)
     )
+  ;; MOD crimson-blueguard-insurrection: see the cshape-init note above -- gated so stock
+  ;; guards keep their retail (unset) event-self.
+  (when (and *mod-city-insurrection?* (-> this root))
+    (set! (-> this root event-self) 'touched)
+    )
+  ;; 0 => the first grenade is free; every later one waits out the cooldown in method-214.
+  ;; Pooled guard processes are reused, so this has to be reset per activation, not per spawn.
+  (set! (-> this grenade-last-time) 0)
   (if (logtest? (-> this flags) (citizen-flag dark-guard))
       (set! (-> this hit-points) (the int (* 2.0 (the float (-> this enemy-info default-hit-points)))))
       )

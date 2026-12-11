@@ -1,0 +1,1125 @@
+;;-*-Lisp-*-
+(in-package goal)
+
+;; name: mod-city-insurrection.gc
+;; name in dgo: mod-city-insurrection
+;; dgos: CWI
+
+;; ================================================================================================
+;; Blue Crimson Guard mod -- City Insurrection mode (logic library).
+;;
+;; Haven City becomes a three-front territorial civil war:
+;;   * Slums (ctysluma/b/c)          -> 100% lone blue rebel guards w/ random weapons; alert-free.
+;;   * Loyalist districts            -> 100% stock red/yellow guards, vanilla Praxis policing.
+;;   * The selected war-zone district -> ~30 guards 50/50 blue vs red, no civilians / metalheads /
+;;     vehicles; the two factions hunt and fight each other on sight, invisible to Jak's wanted
+;;     level. The war zone is picked from the debug menu (*mod-city-conflict-district*).
+;;
+;; This file holds ONLY City Insurrection behaviour. The shared traffic / guard engine files call
+;; it through the *mod-city-*-hook* function pointers declared in engine/ai/traffic-h.gc; the
+;; per-branch mod-city-hooks.gc points those hooks at the functions below. So the engine files
+;; stay byte-identical whether or not this mode is present on a branch.
+;; See docs/modding/jak2_modding_utilities/25_city_faction_zoning_and_autonomous_combat.md.
+;; ================================================================================================
+
+;; forward references resolved by other CWI files / this file itself
+(define-extern crimson-guard-insurrection-scan (function crimson-guard symbol))
+(define-extern city-get-pos-zone (function vector symbol))
+(define-extern city-get-current-zone (function symbol))
+
+;; ------------------------------------------------------------------------------------------------
+;; 1. District zoning -- classify a world position by the loaded city-level name that owns it
+;;    (verified level-info.gc names, never hardcoded coordinates).
+;; ------------------------------------------------------------------------------------------------
+
+;; MOD CONFIG: which Haven City districts are in armed conflict.
+(defconstant MOD_CITY_DISTRICT_SLUMS          1)   ;; Slums (ctysluma, ctyslumb)
+(defconstant MOD_CITY_DISTRICT_WATER_SLUMS    2)   ;; Water Slums (ctyslumc)
+(defconstant MOD_CITY_DISTRICT_INDUSTRIAL     4)   ;; Industrial Section (ctyinda, ctyindb)
+(defconstant MOD_CITY_DISTRICT_PORT           8)   ;; Port (ctyport)
+(defconstant MOD_CITY_DISTRICT_BAZAARS       16)   ;; Bazaars Est & Ouest (ctymarka, ctymarkb)
+(defconstant MOD_CITY_DISTRICT_GARDENS       32)   ;; Gardens Nord & Sud (ctyfarma, ctyfarmb)
+(defconstant MOD_CITY_DISTRICT_MAIN_TOWN     64)   ;; Quartier residentiel (ctygena, ctygenb, ctygenc)
+(defconstant MOD_CITY_DISTRICT_STADIUM      128)   ;; Le stade (stadium, stadiumb, stadiumc, stadiumd, stadblmp, stadocc)
+(defconstant MOD_CITY_DISTRICT_PALACE       256)   ;; Palais (ctypal, palcab, palroof, palshaft, palent, throne, palboss)
+(defconstant MOD_CITY_DISTRICT_ALL          511)   ;; All 9 districts (full city war)
+
+;; Backward-compatibility symbol for scripts reading single district:
+(define *mod-city-conflict-district* 'industrial)
+
+;; Bitmask of Haven City districts currently in armed conflict (default: Industrial).
+;; Multiple districts can be selected simultaneously, up to MOD_CITY_DISTRICT_ALL (full city war).
+(define *mod-city-conflict-mask* MOD_CITY_DISTRICT_INDUSTRIAL)
+
+(defun city-district->mask ((district symbol))
+  "Map a district symbol to its bitmask."
+  (case district
+    (('slums) MOD_CITY_DISTRICT_SLUMS)
+    (('water-slums) MOD_CITY_DISTRICT_WATER_SLUMS)
+    (('industrial) MOD_CITY_DISTRICT_INDUSTRIAL)
+    (('port) MOD_CITY_DISTRICT_PORT)
+    (('bazaars 'bazaar) MOD_CITY_DISTRICT_BAZAARS)
+    (('gardens 'garden 'farm) MOD_CITY_DISTRICT_GARDENS)
+    (('main-town 'residential) MOD_CITY_DISTRICT_MAIN_TOWN)
+    (('stadium) MOD_CITY_DISTRICT_STADIUM)
+    (('palace 'ctypal) MOD_CITY_DISTRICT_PALACE)
+    (('all) MOD_CITY_DISTRICT_ALL)
+    (else 0)
+    )
+  )
+
+(defun city-district-in-conflict? ((district symbol))
+  "Is the given district symbol currently in armed conflict?"
+  (let ((mask (city-district->mask district)))
+    (and (nonzero? mask) (logtest? *mod-city-conflict-mask* mask))
+    )
+  )
+
+(defun city-district-of-level ((lev-name symbol))
+  "Map a Haven City level `name` symbol to its district-group tag.
+   Anything not in a recognised district group (Onin's, dead-town, ctywide, #f) -> 'other."
+  (case lev-name
+    (('ctysluma 'ctyslumb) 'slums)
+    (('ctyslumc) 'water-slums)
+    (('ctyinda 'ctyindb) 'industrial)
+    (('ctyport) 'port)
+    (('ctymarka 'ctymarkb) 'bazaars)
+    (('ctyfarma 'ctyfarmb) 'gardens)
+    (('ctygena 'ctygenb 'ctygenc) 'main-town)
+    (('stadium 'stadiumb 'stadiumc 'stadiumd 'stadblmp 'stadocc) 'stadium)
+    (('ctypal 'palcab 'palroof 'palshaft 'palent 'throne 'palboss 'palace) 'palace)
+    (else 'other)
+    )
+  )
+
+(defun city-zone-from-level-name ((lev-name symbol))
+  "Resolve a city level `name` to its City Insurrection zone symbol:
+   - 'conflict: whichever districts *mod-city-conflict-mask* currently selects
+   - 'blue    : Slums or Water Slums (when not in conflict)
+   - 'red     : every loyalist district (normal Praxis policing toward Jak)
+   - #f       : `lev-name` is #f -- caller should fall back to the bsphere-nearest heuristic.
+   Pure symbol logic, no world lookups; safe to call every frame."
+  (when lev-name
+    (let ((district (city-district-of-level lev-name)))
+      (cond
+        ((city-district-in-conflict? district) 'conflict)
+        ((or (= district 'slums) (= district 'water-slums)) 'blue)
+        (else 'red)
+        )
+      )
+    )
+  )
+
+(defun city-level-name-at-pos ((pos vector))
+  "Returns the runtime `name` symbol (e.g. 'ctysluma, 'ctyinda -- see level-info.gc) of the loaded
+   city level whose traffic vis-grid contains `pos`, or #f when no active traffic grid owns it.
+
+   IMPORTANT: this only ever probes the <=2 city grids the traffic-engine has fully linked this
+   frame -- `level-data-array city-info`, the exact set update-traffic / sphere-in-loaded-city-infos?
+   walk. It must NEVER call sphere-in-grid? on a raw `(-> lev bsp city-level-info)` pointer: during
+   a level transition that -vis data can be mid-teardown (level-unlink has already zeroed the
+   level-data-array entry, but the bsp pointer still dangles), and reading its grid-info/cell-array
+   then walks freed memory -> hard crash. The level name is recovered by pointer identity only."
+  (let ((engine *traffic-engine*))
+    (when (and engine *level* pos)
+      (let ((probe (new 'stack-no-clear 'vector)))
+        (set! (-> probe quad) (-> pos quad))
+        (set! (-> probe w) 4096.0)
+        (dotimes (di 2)
+          (let ((info (-> engine level-data-array di city-info)))
+            ;; bit 0 = citizen-navigable cell active -- same probe update-traffic-amount uses
+            (when (and (nonzero? info) (sphere-in-grid? info probe 0))
+              ;; map this linked city-info back to its level name (pure pointer compare -- never
+              ;; dereferences the possibly-dead bsp data behind the pointer)
+              (dotimes (li (-> *level* length))
+                (let ((lev (-> *level* level li)))
+                  (when (and (= (-> lev status) 'active)
+                             (= (the-as int (-> lev bsp city-level-info)) (the-as int info))
+                             )
+                    (return (-> lev name))
+                    )
+                  )
+                )
+              )
+            )
+          )
+        )
+      )
+    )
+  #f
+  )
+
+(defun city-get-pos-zone ((pos vector))
+  "Returns 'blue (Slums), 'conflict (the selected war zone -- Industrial by default) or 'red
+   (loyalist districts) for a world position. Classification is by the loaded city level name
+   that owns `pos`; falls back to the nearest active city level by bsphere distance when the grid
+   lookup cannot resolve `pos`."
+  (let ((z (city-zone-from-level-name (city-level-name-at-pos pos))))
+    (if z
+        (return z)
+        )
+    )
+  ;; Fallback: nearest active city level by bsphere, run through the same district->zone mapping
+  (when (and *level* pos)
+    (let ((best-lev (the-as level #f))
+          (min-dist 4096000000.0)
+          )
+      (dotimes (i (-> *level* length))
+        (let ((lev (-> *level* level i)))
+          (when (and (= (-> lev status) 'active)
+                     (-> lev bsp)
+                     (!= (-> lev name) 'ctywide)
+                     (!= (-> lev name) 'default-level)
+                     )
+            (let ((d (vector-vector-distance (-> lev bsp bsphere) pos)))
+              (when (< d min-dist)
+                (set! min-dist d)
+                (set! best-lev lev)
+                )
+              )
+            )
+          )
+        )
+      (when best-lev
+        (let ((z (city-zone-from-level-name (-> best-lev name))))
+          (if z
+              (return z)
+              )
+          )
+        )
+      )
+    )
+  ;; If full city war is active, default fallback is 'conflict, not 'red!
+  (if (city-district-in-conflict? 'all)
+      'conflict
+      'red
+      )
+  )
+
+(defun city-get-current-zone ()
+  "Returns 'blue (Slums), 'conflict (the selected war-zone district), or 'red (loyalist/Praxis)
+   based on Jak's position; falls back to the visibility nickname when *target* is gone."
+  (if *target*
+      (city-get-pos-zone (-> *target* root trans))
+      (or (city-zone-from-level-name (-> *load-state* vis-nick))
+          (if (city-district-in-conflict? 'all) 'conflict 'red)
+          )
+      )
+  )
+
+;; ------------------------------------------------------------------------------------------------
+;; 2. Per-frame traffic shaping (the *mod-city-traffic-update-hook*).
+;; ------------------------------------------------------------------------------------------------
+
+;; Baseline ambient-traffic want-counts per traffic-type (0..20). MUST mirror the values assigned
+;; in (method init-params traffic-manager) -- indices 5 and 17 are unused traffic slots. Single
+;; restore source for mod-city-insurrection-update-traffic.
+;;             type:  0  1  2  3  4  5  6  7  8  9 10 11 12 13 14 15 16 17 18 19 20
+(define *traffic-want-count-base*
+  (new 'static 'boxed-array :type int8 15 15 14 1 1 0 9 0 14 14 14 8 8 8 7 7 7 0 8 8 0))
+
+;; #t while mod-city-insurrection-update-traffic is actively overriding want-counts, so the frame
+;; City Insurrection is switched off it can put every want-count back exactly once.
+(define *mod-traffic-shaped?* #f)
+
+;; Last district mod-city-insurrection-update-traffic shaped the guard pools for. 'none forces a
+;; re-shape on the next frame (set when Insurrection is toggled off).
+(define *mod-city-guard-zone* 'none)
+
+;; ------------------------------------------------------------------------------------------------
+;; War-zone load tuning. REPL-tunable: (set! *mod-city-war-pool6-count* 16) and walk out of the
+;; district and back in (or toggle the mod) to re-shape.
+;;
+;; 40 + 40 (80 guards, about 40 fighting at once) ran 4 minutes of war and 10 war starts in a row
+;; (smoke tests T4, T6) once the war scan stopped recursing (crimson-guard-insurrection-scan); the
+;; crashes blamed on the head count before were that recursion. Each pool holds at most
+;; TRAFFIC_INACTIVE_PER_TYPE (40, traffic-engine-h.gc) pooled guards: a count above it would let
+;; deactivated guards fall out of the pool while still alive. The two pools share the guard
+;; tracker's 126 active slots and its int8 count of pooled processes (127), which the citizens'
+;; pools (45 at most) also use. Pool 7 can never spawn (see mod-city-insurrection-shape-guard-pools).
+(define *mod-city-war-pool6-count* 40)  ;; crimson-guard-1 -- the stock ambient guard pool
+(define *mod-city-war-pool4-count* 40)  ;; crimson-guard-0 -- the secondary pool
+;; inv-density-factor: spawn spacing multiplier. Retail city is 5.0, the engine's own "dense"
+;; preset is 1.25 (traffic-engine.gc). Lower packs guards tighter along each nav segment.
+(define *mod-city-war-density* 1.25)
+
+(defun mod-city-insurrection-shape-guard-pools ((engine traffic-engine) (zone symbol))
+  "Size the ambient crimson-guard pools for Jak's current `zone` under City Insurrection.
+   In conflict zones Pool 6 (crimson-guard-1) and Pool 4 (crimson-guard-0) are both mobilized and
+   the spawn spacing is tightened, for a packed battlefield.
+
+   Pool 7 (crimson-guard-2) is deliberately NOT mobilized. It looks available -- it has a
+   tracker and a traffic-object-spawn arm -- but `lwide-activate` leaves its `level` #f for both
+   lwidea and lwideb (traffic-manager.gc), and `spawn-all` only arms trtflags-3, which spawning
+   requires, for a type whose level is currently active. So pool 7 can never produce a process:
+   asking for 20 of them just meant the war zone silently ran at two thirds of its advertised
+   size. Giving it a level in lwide-activate would be the way to actually use it."
+  (case zone
+    (('conflict)
+     ;; Selected war zone: both usable guard pools mobilized, everyone else evicted.
+     (logior! (-> engine object-type-info-array 4 flags) (traffic-type-flags trtflags-1 trtflags-2))
+     (set! (-> engine object-type-info-array 4 want-count) *mod-city-war-pool4-count*)
+     (set! (-> engine object-type-info-array 4 target-count) *mod-city-war-pool4-count*)
+     (set! (-> engine object-type-info-array 6 want-count) *mod-city-war-pool6-count*)
+     (set! (-> engine object-type-info-array 6 target-count) *mod-city-war-pool6-count*)
+     (set! (-> engine object-type-info-array 7 want-count) 0)
+     (set! (-> engine object-type-info-array 7 target-count) 0)
+     (dotimes (i 4)
+       (set! (-> engine object-type-info-array i want-count) 0)
+       )
+     (dotimes (i 3)
+       (set! (-> engine object-type-info-array (+ i 8) want-count) 0)
+       )
+     (dotimes (i 9)
+       (set! (-> engine object-type-info-array (+ i 11) want-count) 0)
+       )
+     (set! (-> engine inv-density-factor) *mod-city-war-density*)
+     )
+    (('blue)
+     ;; Slums / Water Slums = Bastion Rebelle: lone blue rebels, stock pool only, no loyalist gunships.
+     (logclear! (-> engine object-type-info-array 4 flags) (traffic-type-flags trtflags-2))
+     (set! (-> engine object-type-info-array 4 want-count) 0)
+     (set! (-> engine object-type-info-array 4 target-count) 0)
+     (set! (-> engine object-type-info-array 6 want-count) 10)
+     (set! (-> engine object-type-info-array 6 target-count) 7)
+     (set! (-> engine object-type-info-array 7 want-count) 0)
+     (set! (-> engine object-type-info-array 7 target-count) 0)
+     (set! (-> engine object-type-info-array 18 want-count) 0)
+     (set! (-> engine object-type-info-array 19 want-count) 0)
+     (set! (-> engine inv-density-factor) 5.0)
+     )
+    (else
+     ;; Loyalist districts: stock red police -- pool 6 left fully vanilla; pool 4/7 off; stock density.
+     (logclear! (-> engine object-type-info-array 4 flags) (traffic-type-flags trtflags-2))
+     (set! (-> engine object-type-info-array 4 want-count) 0)
+     (set! (-> engine object-type-info-array 4 target-count) 0)
+     (set! (-> engine object-type-info-array 7 want-count) 0)
+     (set! (-> engine object-type-info-array 7 target-count) 0)
+     (set! (-> engine inv-density-factor) 5.0)
+     )
+    )
+  (none)
+  )
+
+(defun mod-city-count-pool-blue ((ttype traffic-type))
+  "Count active and inactive blue rebel guards for pool `ttype`."
+  (let* ((engine *traffic-engine*)
+         (cnt 0))
+    (when engine
+      (let* ((info (-> engine object-type-info-array ttype))
+             (tracker (-> engine tracker-array (-> info tracker-index))))
+        (dotimes (i (the-as int (-> tracker active-object-count)))
+          (when (= (-> tracker active-object-type-list i) ttype)
+            (let ((p (handle->process (-> tracker active-object-list i))))
+              (when (and p (type-type? (-> p type) crimson-blue-guard))
+                (+! cnt 1)
+                )
+              )
+            )
+          )
+        (dotimes (i (-> info inactive-count))
+          (let ((p (handle->process (-> info array i))))
+            (when (and p (type-type? (-> p type) crimson-blue-guard))
+              (+! cnt 1)
+              )
+            )
+          )
+        )
+      )
+    cnt
+    )
+  )
+
+(defun mod-city-count-pool-red ((ttype traffic-type))
+  "Count active and inactive red loyalist guards for pool `ttype`."
+  (let* ((engine *traffic-engine*)
+         (cnt 0))
+    (when engine
+      (let* ((info (-> engine object-type-info-array ttype))
+             (tracker (-> engine tracker-array (-> info tracker-index))))
+        (dotimes (i (the-as int (-> tracker active-object-count)))
+          (when (= (-> tracker active-object-type-list i) ttype)
+            (let ((p (handle->process (-> tracker active-object-list i))))
+              (when (and p (type-type? (-> p type) crimson-guard) (not (type-type? (-> p type) crimson-blue-guard)))
+                (+! cnt 1)
+                )
+              )
+            )
+          )
+        (dotimes (i (-> info inactive-count))
+          (let ((p (handle->process (-> info array i))))
+            (when (and p (type-type? (-> p type) crimson-guard) (not (type-type? (-> p type) crimson-blue-guard)))
+              (+! cnt 1)
+              )
+            )
+          )
+        )
+      )
+    cnt
+    )
+  )
+
+(defun mod-city-count-total-blue ()
+  "Count all active and inactive blue rebel guards across guard pools (4, 6, 7)."
+  (+ (mod-city-count-pool-blue (traffic-type crimson-guard-0))
+     (mod-city-count-pool-blue (traffic-type crimson-guard-1))
+     (mod-city-count-pool-blue (traffic-type crimson-guard-2)))
+  )
+
+(defun mod-city-count-total-red ()
+  "Count all active and inactive red loyalist guards across guard pools (4, 6, 7)."
+  (+ (mod-city-count-pool-red (traffic-type crimson-guard-0))
+     (mod-city-count-pool-red (traffic-type crimson-guard-1))
+     (mod-city-count-pool-red (traffic-type crimson-guard-2)))
+  )
+
+(defun mod-city-count-active-blue ()
+  "Count currently active blue rebel guards on the street."
+  (let* ((engine *traffic-engine*)
+         (cnt 0))
+    (when engine
+      (dotimes (tk 2)
+        (let ((tracker (-> engine tracker-array tk)))
+          (dotimes (i (the-as int (-> tracker active-object-count)))
+            (let ((p (handle->process (-> tracker active-object-list i))))
+              (when (and p (type-type? (-> p type) crimson-blue-guard))
+                (+! cnt 1)
+                )
+              )
+            )
+          )
+        )
+      )
+    cnt
+    )
+  )
+
+(defun mod-city-count-active-red ()
+  "Count currently active loyalist (red and yellow) guards on the street."
+  (let* ((engine *traffic-engine*)
+         (cnt 0))
+    (when engine
+      (dotimes (tk 2)
+        (let ((tracker (-> engine tracker-array tk)))
+          (dotimes (i (the-as int (-> tracker active-object-count)))
+            (let ((p (handle->process (-> tracker active-object-list i))))
+              (when (and p (type-type? (-> p type) crimson-guard) (not (type-type? (-> p type) crimson-blue-guard)))
+                (+! cnt 1)
+                )
+              )
+            )
+          )
+        )
+      )
+    cnt
+    )
+  )
+
+(defun mod-city-get-from-inactive-by-faction ((this traffic-tracker) (ttype traffic-type) (want-blue? symbol))
+  "Find an inactive guard of type `ttype` matching `want-blue?`. If found, pull it and decrement
+   reserve-count and inactive-count, exactly like get-from-inactive-by-type. If none of the preferred
+   faction is found, fall back to stock get-from-inactive-by-type."
+  (let* ((engine (-> this traffic))
+         (info (-> engine object-type-info-array ttype)))
+    (dotimes (i (-> info inactive-count))
+      (let* ((h (-> info array i))
+             (p (handle->process h)))
+        (when (and p
+                   (if want-blue?
+                       (type-type? (-> p type) crimson-blue-guard)
+                       (and (type-type? (-> p type) crimson-guard)
+                            (not (type-type? (-> p type) crimson-blue-guard)))
+                       )
+                   )
+          (let ((last-idx (+ (-> info inactive-count) -1)))
+            (set! (-> info array i) (-> info array last-idx))
+            (+! (-> info inactive-count) -1)
+            (+! (-> info reserve-count) -1)
+            (+! (-> this inactive-object-count) -1)
+            (return h)
+            )
+          )
+        )
+      )
+    ;; Fallback: if no guard of the wanted faction was available in inactive pool, take whatever is next
+    (get-from-inactive-by-type this ttype)
+    )
+  )
+
+(defun mod-ins-guard-activate ((this traffic-tracker) (ttype traffic-type))
+  "Picks the next inactive guard of type `ttype`, dynamically selecting faction
+   (blue rebel vs red/yellow loyalist) based on Jak's current zone and active street counts."
+  (let ((zone (city-get-current-zone)))
+    (case zone
+      (('conflict)
+       ;; War zone: balance active combatants on the street: 70% loyalists / 30% rebels
+       (let ((act-blue (mod-city-count-active-blue))
+             (act-red  (mod-city-count-active-red)))
+         (cond
+           ((< (* 7 act-blue) (* 3 act-red))
+            (mod-city-get-from-inactive-by-faction this ttype #t)
+            )
+           ((> (* 7 act-blue) (* 3 act-red))
+            (mod-city-get-from-inactive-by-faction this ttype #f)
+            )
+           (else
+            (mod-city-get-from-inactive-by-faction this ttype (< (rand-vu-int-count 10) 3))
+            )
+           )
+         )
+       )
+      (('blue)
+       (mod-city-get-from-inactive-by-faction this ttype #t)
+       )
+      (else
+       (mod-city-get-from-inactive-by-faction this ttype #f)
+       )
+      )
+    )
+  )
+
+(defun mod-city-guard-faction-ok? ((p process) (zone symbol))
+  "Is process `p`'s faction acceptable for `zone` under City Insurrection?
+   - In 'conflict: both blue rebels and red/yellow loyalists are welcome.
+   - In 'blue (Slums / Water Slums): blue rebels only.
+   - Anything else (loyalist): red loyalists only."
+  (let ((blue? (type-type? (-> p type) crimson-blue-guard)))
+    (case zone
+      (('conflict) #t)
+      (('blue) blue?)
+      (else (not blue?))
+      )
+    )
+  )
+
+(defun mod-city-guard-pool-reconcile ((this traffic-manager) (ttype traffic-type) (zone symbol) (budget int))
+  "Per-frame bounded faction cleanup for one ambient guard pool -- the gentle replacement for the
+   single-frame pool purge, which force-deactivated dozens of processes in the same frame as the
+   outgoing level's teardown and hard-crashed the game on a district border.
+
+   Retires at most `budget` guards of `ttype` whose faction is wrong for `zone`: first the ones
+   already sitting in the inactive list (killed outright -- get-from-inactive-by-handle + a
+   matching reserve-count decrement + deactivate), then, if budget is left, that many ACTIVE ones
+   are parked (deactivate-object with force -> they re-enter the inactive list and pass 1 kills
+   them next frame). spawn-all refills the freed slots 1/frame with the right faction, so a
+   district change crossfades the street over ~1-2 s. No-op once the pool is already pure."
+  (let* ((engine (-> this traffic-engine))
+         (info (-> engine object-type-info-array ttype))
+         (tracker (-> engine tracker-array (-> info tracker-index)))
+         (retired 0)
+         )
+    ;; pass 1 -- kill wrong-faction guards that are already inactive
+    (let ((i 0))
+      (while (and (< retired budget) (< i (-> info inactive-count)))
+        (let* ((h (-> info array i))
+               (p (handle->process h))
+               )
+          (cond
+            ((or (not p) (not (mod-city-guard-faction-ok? p zone)))
+             (get-from-inactive-by-handle tracker ttype h)
+             (when (> (-> info reserve-count) 0)
+               (+! (-> info reserve-count) -1)
+               )
+             (when p
+               (deactivate p)
+               )
+             (+! retired 1)
+             )
+            (else
+             (+! i 1)
+             )
+            )
+          )
+        )
+      )
+    ;; pass 2 -- if budget remains, park wrong-faction ACTIVE guards (killed next frame by pass 1)
+    (when (< retired budget)
+      (countdown (k (the-as int (-> tracker active-object-count)))
+        (when (and (< retired budget) (= (-> tracker active-object-type-list k) ttype))
+          (let ((p (handle->process (-> tracker active-object-list k))))
+            (when (and p (not (mod-city-guard-faction-ok? p zone)))
+              (deactivate-object tracker (the-as int k) #t)
+              (+! retired 1)
+              )
+            )
+          )
+        )
+      )
+    retired
+    )
+  )
+
+;; ------------------------------------------------------------------------------------------------
+;; 2b. War zone music system -- plays intense combat music with smooth volume fade-in & fade-out
+;;     when entering / exiting an armed conflict zone.
+;; ------------------------------------------------------------------------------------------------
+
+(define *mod-city-war-music* 'danger9)
+(define *mod-city-war-music-state* 'idle)
+(define *mod-city-war-music-time* (the-as time-frame 0))
+
+(defun mod-city-war-music-stop ()
+  "Emergency / clean shutdown of war music and volume override."
+  (when (!= *mod-city-war-music-state* 'idle)
+    (remove-setting! 'music)
+    (remove-setting! 'music-volume)
+    (set! *mod-city-war-music-state* 'idle)
+    )
+  (none)
+  )
+
+(defun mod-city-war-music-update ()
+  "Per-frame war music manager: fades volume down before switching track, and fades volume
+   back up once loaded."
+  (let* ((in-war? (and *mod-city-insurrection?*
+                       (!= *mod-city-war-music* 'none)
+                       (= (city-get-current-zone) 'conflict)))
+         (cur-time (-> *display* base-clock frame-counter))
+         )
+    (case *mod-city-war-music-state*
+      (('idle)
+       (when in-war?
+         ;; Entering war zone: fade out normal city music
+         (set-setting! 'music-volume 'rel 0.0 0)
+         (set! *mod-city-war-music-time* cur-time)
+         (set! *mod-city-war-music-state* 'fade-out-normal)
+         )
+       )
+      (('fade-out-normal)
+       (cond
+         ((not in-war?)
+          ;; Left war zone early: abort fade, restore volume
+          (remove-setting! 'music-volume)
+          (set! *mod-city-war-music-state* 'idle)
+          )
+         ((or (>= (- cur-time *mod-city-war-music-time*) (seconds 1.0))
+              (<= (-> *setting-control* user-current music-volume) 0.05))
+          ;; Normal music is now silent: switch track to war music and fade back in
+          (set-setting! 'music *mod-city-war-music* 0.0 0)
+          (remove-setting! 'music-volume)
+          (set! *mod-city-war-music-state* 'playing-war)
+          )
+         )
+       )
+      (('playing-war)
+       (cond
+         ((not in-war?)
+          ;; Exited war zone: fade out war music
+          (set-setting! 'music-volume 'rel 0.0 0)
+          (set! *mod-city-war-music-time* cur-time)
+          (set! *mod-city-war-music-state* 'fade-out-war)
+          )
+         ((!= (-> *setting-control* user-target music) *mod-city-war-music*)
+          ;; Track changed in debug menu
+          (set-setting! 'music *mod-city-war-music* 0.0 0)
+          )
+         )
+       )
+      (('fade-out-war)
+       (cond
+         (in-war?
+          ;; Re-entered war zone: abort fade-out, restore volume
+          (remove-setting! 'music-volume)
+          (set! *mod-city-war-music-state* 'playing-war)
+          )
+         ((or (>= (- cur-time *mod-city-war-music-time*) (seconds 1.0))
+              (<= (-> *setting-control* user-current music-volume) 0.05))
+          ;; War music is now silent: restore normal city music and fade back in
+          (remove-setting! 'music)
+          (remove-setting! 'music-volume)
+          (set! *mod-city-war-music-state* 'idle)
+          )
+         )
+       )
+      )
+    )
+  (none)
+  )
+
+(defun mod-city-flush-conflict-traffic ()
+  "Completely purge civilians and civilian vehicles when entering or resetting an armed conflict zone,
+   freeing memory and clearing the streets so only blue and red guards wage war."
+  (when *traffic-manager*
+    (let ((engine (-> *traffic-manager* traffic-engine)))
+      (when engine
+        ;; 1. Deactivate active civilian pedestrians (0..3) and metalheads (8..10)
+        (dotimes (i 4)
+          (deactivate-by-type engine (the-as traffic-type i))
+          )
+        (dotimes (i 3)
+          (deactivate-by-type engine (the-as traffic-type (+ i 8)))
+          )
+        ;; 2. Deactivate active vehicles (11..19), preserving the player's vehicle if piloting
+        (let ((player-veh (the-as process #f)))
+          (when (and *target* (focus-test? *target* pilot) (nonzero? (-> *target* pilot)))
+            (set! player-veh (handle->process (-> *target* pilot vehicle)))
+            )
+          (dotimes (i 9)
+            (let ((ttype (the-as traffic-type (+ i 11))))
+              (let* ((info (-> engine object-type-info-array ttype))
+                     (tracker (-> engine tracker-array (-> info tracker-index))))
+                (countdown (k (the-as int (-> tracker active-object-count)))
+                  (when (= (-> tracker active-object-type-list k) ttype)
+                    (let ((p (handle->process (-> tracker active-object-list k))))
+                      (when (and p (!= p player-veh))
+                        (deactivate-object tracker (the-as int k) #t)
+                        )
+                      )
+                    )
+                  )
+                )
+              )
+            )
+          )
+        ;; 3. Flush guards (4, 6, 7) so they respawn under war-zone ratios
+        (deactivate-by-type engine (traffic-type crimson-guard-0))
+        (deactivate-by-type engine (traffic-type crimson-guard-1))
+        (deactivate-by-type engine (traffic-type crimson-guard-2))
+
+        ;; 4. Kill all inactive non-combatants immediately to free *default-dead-pool* memory
+        (dotimes (i 21)
+          (when (or (< i 4) (and (>= i 8) (< i 11)) (>= i 11))
+            (let ((info (-> engine object-type-info-array i)))
+              (while (> (-> info inactive-count) 0)
+                (let* ((h (get-from-inactive-by-type
+                            (-> engine tracker-array (-> info tracker-index))
+                            (the-as traffic-type i)
+                            ))
+                       (p (handle->process h))
+                       )
+                  (when (and p
+                             (not (and *target*
+                                       (focus-test? *target* pilot)
+                                       (nonzero? (-> *target* pilot))
+                                       (= p (handle->process (-> *target* pilot vehicle)))
+                                       )
+                                  )
+                             )
+                    (deactivate p)
+                    )
+                  )
+                )
+              )
+            )
+          )
+
+        ;; 5. Top up guard pools and request ONE immediate spawn burst
+        (set! (-> engine object-type-info-array 4 reserve-count) (the-as uint #x7d00))
+        (set! (-> engine object-type-info-array 6 reserve-count) (the-as uint #x7d00))
+        (set! (-> engine object-type-info-array 7 reserve-count) (the-as uint #x7d00))
+        (set! (-> *traffic-manager* fast-spawn) #t)
+        )
+      )
+    )
+  (none)
+  )
+
+;; ------------------------------------------------------------------------------------------------
+;; 2c. Real-time Memory & Process Slot Health Telemetry (Terminal Logs)
+;; ------------------------------------------------------------------------------------------------
+
+(define *mod-city-last-metrics-log-time* (the-as time-frame 0))
+
+(defun mod-city-insurrection-log-metrics ()
+  "Logs periodic health metrics (heap memory, alive/free process slots, combatant counts)
+   to the terminal every 5 seconds (~300 frames) while Insurrection is active."
+  (when *mod-city-insurrection?*
+    (when (time-elapsed? *mod-city-last-metrics-log-time* (seconds 5))
+      (set-time! *mod-city-last-metrics-log-time*)
+      (let* ((dp *nk-dead-pool*)
+             (mem-used (the int (/ (memory-used dp) 1024)))
+             (mem-total (the int (/ (memory-total dp) 1024)))
+             (mem-free (the int (/ (memory-free dp) 1024)))
+             (mem-pct (the int (* 100.0 (-> dp fill-percent))))
+             (total-slots (-> dp allocated-length))
+             (alive-slots 0)
+             (free-slots 0)
+             )
+        ;; Count alive slots (bounded by total-slots)
+        (let ((rec (-> dp alive-list next)))
+          (while (and rec (< alive-slots total-slots))
+            (when (-> rec process)
+              (+! alive-slots 1)
+              )
+            (set! rec (-> rec next))
+            )
+          )
+        ;; Count free slots (bounded by total-slots)
+        (let ((rec (-> dp dead-list next)))
+          (while (and rec (< free-slots total-slots))
+            (+! free-slots 1)
+            (set! rec (-> rec next))
+            )
+          )
+        (let ((engine *traffic-engine*))
+          (format #t "[INS-METRICS] Heap: ~D/~D KB (~D%) Free: ~D KB" mem-used mem-total mem-pct mem-free)
+          (format #t " | Slots: ~D/~D (free: ~D)" alive-slots total-slots free-slots)
+          (format #t " | Combatants (act/tot): ~DB/~DR (~DB/~DR)"
+                  (mod-city-count-active-blue) (mod-city-count-active-red)
+                  (mod-city-count-total-blue) (mod-city-count-total-red))
+          (when engine
+            (let* ((info4 (-> engine object-type-info-array 4))
+                   (info6 (-> engine object-type-info-array 6))
+                   (info7 (-> engine object-type-info-array 7)))
+              (format #t " | P4(~D/~D) P6(~D/~D) P7(~D/~D)"
+                      (-> info4 active-count) (-> info4 inactive-count)
+                      (-> info6 active-count) (-> info6 inactive-count)
+                      (-> info7 active-count) (-> info7 inactive-count))
+              )
+            )
+          (format #t " | Zone: ~A~%" (city-get-current-zone))
+          )
+        )
+      )
+    )
+  (none)
+  )
+
+(defun mod-city-insurrection-update-traffic ((this traffic-manager))
+  "*mod-city-traffic-update-hook* impl -- per-frame City Insurrection traffic shaping, from
+   traffic-manager::update BEFORE kill-excess-once / spawn-all.
+
+   Everything here is INCREMENTAL -- no single-frame flush, so it can never race a level
+   transition.
+
+   - Every frame: reset the 21 want-counts to *traffic-want-count-base*, shape this district's
+     pools, retire up to 2 wrong-faction guards per pool (mod-city-guard-pool-reconcile) in peacetime.
+     In conflict zones, reconcile is bypassed to keep active battle combatants alive without process churn.
+     kill-excess-once drains the want-0 civilian / gunship pools 1/frame; spawn-all refills the
+     guard pools 1/frame with the right faction. Net: ~1-2 s crossfade.
+   - Slums (blue) + war zone (conflict): snap the police alert to 0 -- neither runs the wanted
+     system (increase-alert-level is also blocked in both via *mod-city-alert-blocked-hook*).
+   - Insurrection off: restore every want-count + the stock spawn density exactly once."
+  (let ((engine (-> this traffic-engine)))
+    (when engine
+      (cond
+        (*mod-city-insurrection?*
+          (dotimes (i 21)
+            (set! (-> engine object-type-info-array i want-count) (-> *traffic-want-count-base* i))
+            )
+          (set! *mod-traffic-shaped?* #t)
+          (let ((zone (city-get-current-zone)))
+            (mod-city-insurrection-shape-guard-pools engine zone)
+            (when (!= zone 'conflict)
+              (mod-city-guard-pool-reconcile this (traffic-type crimson-guard-1) zone 2)
+              (mod-city-guard-pool-reconcile this (traffic-type crimson-guard-0) zone 2)
+              )
+            (when (= zone 'conflict)
+              (set! (-> this fast-spawn) #t)
+              )
+            (when (!= zone *mod-city-guard-zone*)
+              (set! *mod-city-guard-zone* zone)
+              (cond
+                ((= zone 'conflict)
+                 (mod-city-flush-conflict-traffic)
+                 )
+                (else
+                 ;; Exiting war zone back to peace: flush secondary pools 4 & 7 and trigger single fast-spawn
+                 (deactivate-by-type engine (traffic-type crimson-guard-0))
+                 (let ((info4 (-> engine object-type-info-array (traffic-type crimson-guard-0))))
+                   (while (> (-> info4 inactive-count) 0)
+                     (let* ((h (get-from-inactive-by-type
+                                 (-> engine tracker-array (-> info4 tracker-index))
+                                 (traffic-type crimson-guard-0)
+                                 ))
+                            (p (handle->process h))
+                            )
+                       (when p (deactivate p))
+                       )
+                     )
+                   )
+                 (deactivate-by-type engine (traffic-type crimson-guard-2))
+                 (let ((info7 (-> engine object-type-info-array (traffic-type crimson-guard-2))))
+                   (while (> (-> info7 inactive-count) 0)
+                     (let* ((h (get-from-inactive-by-type
+                                 (-> engine tracker-array (-> info7 tracker-index))
+                                 (traffic-type crimson-guard-2)
+                                 ))
+                            (p (handle->process h))
+                            )
+                       (when p (deactivate p))
+                       )
+                     )
+                   )
+                 (set! (-> this fast-spawn) #t)
+                 )
+                )
+              )
+            (if (and (or (= zone 'blue) (= zone 'conflict)) (> (get-alert-level engine) 0))
+                (set-alert-level engine 0)
+                )
+            )
+          (mod-city-war-music-update)
+          (mod-city-insurrection-log-metrics)
+          )
+        (*mod-traffic-shaped?*
+         (mod-city-war-music-stop)
+         (dotimes (i 21)
+           (set! (-> engine object-type-info-array i want-count) (-> *traffic-want-count-base* i))
+           )
+         (logclear! (-> engine object-type-info-array 4 flags) (traffic-type-flags trtflags-2))
+         (set! (-> engine object-type-info-array 4 want-count) 0)
+         (set! (-> engine object-type-info-array 4 target-count) 0)
+         (logclear! (-> engine object-type-info-array 7 flags) (traffic-type-flags trtflags-2))
+         (set! (-> engine object-type-info-array 7 want-count) 0)
+         (set! (-> engine object-type-info-array 7 target-count) 0)
+         (set! (-> engine inv-density-factor) 5.0)
+         (set! *mod-traffic-shaped?* #f)
+         (set! *mod-city-guard-zone* 'none)
+         (deactivate-by-type engine (traffic-type crimson-guard-0))
+         (let ((info4 (-> engine object-type-info-array (traffic-type crimson-guard-0))))
+           (while (> (-> info4 inactive-count) 0)
+             (let* ((h (get-from-inactive-by-type
+                         (-> engine tracker-array (-> info4 tracker-index))
+                         (traffic-type crimson-guard-0)
+                         ))
+                    (p (handle->process h))
+                    )
+               (when p (deactivate p))
+               )
+             )
+           )
+         (deactivate-by-type engine (traffic-type crimson-guard-2))
+         (let ((info7 (-> engine object-type-info-array (traffic-type crimson-guard-2))))
+           (while (> (-> info7 inactive-count) 0)
+             (let* ((h (get-from-inactive-by-type
+                         (-> engine tracker-array (-> info7 tracker-index))
+                         (traffic-type crimson-guard-2)
+                         ))
+                    (p (handle->process h))
+                    )
+               (when p (deactivate p))
+               )
+             )
+           )
+         (set! (-> this fast-spawn) #t)
+         )
+        )
+      )
+    )
+  (none)
+  )
+
+;; ------------------------------------------------------------------------------------------------
+;; 3. Autonomous inter-faction combat (the active/search-trans hooks).
+;; ------------------------------------------------------------------------------------------------
+
+(defun mod-city-roll-war-weapon ()
+  "Weapon roll for a war-zone guard. Never a taser (guard-type 0 only fights at melee range, which
+   is useless in a firefight), and a grenade launcher (2) one time in three -- the same 1-in-3
+   ratio the sibling crimson-blueguard branches give their launcher. It used to be 1 in 2, which
+   with the war zone's guard count put more grenades, explosions and distortion sprites in the air
+   than the buffers behind them carry."
+  (the-as uint (if (zero? (rand-vu-int-count 3)) 2 1))
+  )
+
+
+(defun crimson-guard-insurrection-scan ((this crimson-guard))
+  "While in the war zone, acquire and engage the nearest guard of the OPPOSING faction within
+   ~150 m -- a red crimson-guard hunts blue rebels, a crimson-blue-guard hunts red loyalists (the
+   faction is derived from `this` so this one helper is safe for shared states crimson-blue-guard
+   inherits). Targets the foe directly and goes hostile; never touches the city alert.
+   Also ensures red guards in conflict zone wield rifles or grenade launchers rather than just tasers.
+   Returns #t if a foe was engaged, #f otherwise (no opposing guard in range / not in the zone).
+
+   At most one engagement per guard per frame: a guard whose state changed this frame (every
+   state it reaches from here sets state-time on entering) is skipped. The scan runs from the
+   active and search trans, and go-hostile runs the hostile trans at once; hostile sends a guard
+   whose foe is a guard back to search right away (no Jak visibility flags), and search scanned
+   again: active/search -> hostile -> search -> hostile ... within one frame until the GOAL stack
+   overflowed and corrupted memory (crashes in collide-hash or deactivate, mostly at war start,
+   2026-12-02). Engaging also counts as seeing the foe (last-time-see-target), as a hit does."
+  (let ((engaged? #f))
+    (when (and *mod-city-insurrection?*
+               (!= (-> this state-time) (current-time))
+               (= (city-get-pos-zone (-> this root trans)) 'conflict)
+               )
+      ;; In insurrection: if any guard has a taser (guard-type 0), give them a combat ranged weapon (rifle or grenade)
+      (when (zero? (-> this guard-type))
+        (crimson-guard-method-225 this (mod-city-roll-war-weapon) #f)
+        (logior! (-> this flags) (citizen-flag sticky-weapon))
+        )
+      ;; search-blue? is #t for a red guard (hunts blue), #f for a blue guard (hunts red).
+      (let ((foe (find-nearest-enemy-guard this (not (type-type? (-> this type) crimson-blue-guard)) (meters 150))))
+        (when foe
+          (set! (-> this traffic-target-status handle) (process->handle foe))
+          (try-update-focus (-> this focus) foe this)
+          (set-time! (-> this last-time-see-target))
+          (when (or (not (-> this next-state))
+                    (let ((nm (-> this next-state name)))
+                      (not (or (= nm 'jump) (= nm 'exit-transport) (= nm 'die) (= nm 'knocked)))
+                      )
+                    )
+            (go-hostile this)
+            (set! engaged? #t)
+            )
+          )
+        )
+      )
+    engaged?
+    )
+  )
+
+;; ------------------------------------------------------------------------------------------------
+;; 4. Hook implementations -- wired into the *mod-city-*-hook* vars by mod-city-hooks.gc.
+;; ------------------------------------------------------------------------------------------------
+
+(defun mod-ins-guard-spawn-blue? ((params traffic-object-spawn-params))
+  "*mod-city-guard-spawn-blue-hook* under Insurrection:
+   - Slums / Water Slums ('blue): 100% blue rebels.
+   - War zone ('conflict): dynamically balance factions for 70% loyalists / 30% blue rebels.
+   - Loyalist districts: 100% red loyalists."
+  params
+  (let ((zone (city-get-current-zone)))
+    (case zone
+      (('blue) #t)
+      (('conflict)
+       (let ((n-blue (mod-city-count-total-blue))
+             (n-red  (mod-city-count-total-red)))
+         (cond
+           ((< (* 7 n-blue) (* 3 n-red)) #t)
+           ((> (* 7 n-blue) (* 3 n-red)) #f)
+           (else (< (rand-vu-int-count 10) 3))
+           )
+         )
+       )
+      (else #f)
+      )
+    )
+  )
+
+(defun mod-ins-alert-blocked? ()
+  "*mod-city-alert-blocked-hook* under Insurrection: only loyalist ('red) districts run the wanted
+   system -- block every alert rise while Jak is in the Slums haven or the faction war zone."
+  (let ((z (city-get-current-zone)))
+    (or (= z 'blue) (= z 'conflict))
+    )
+  )
+
+(defun mod-ins-guard-activated? ((this crimson-guard) (params traffic-object-spawn-params))
+  "*mod-city-guard-activated-hook* under Insurrection: randomize weapon (rifle or grenade launcher, 0% taser)
+   and spawn both yellow elite guards (dark-guard, 1 in 5, ~20%) and red guards (4 in 5, ~80%)."
+  params
+  (when (and *mod-city-insurrection?*
+             (not (type-type? (-> this type) crimson-blue-guard)))
+    (let ((yellow? (zero? (rand-vu-int-count 5))))
+      (if yellow?
+          (begin
+            (logior! (-> this flags) (citizen-flag dark-guard))
+            (set! (-> this hit-points) (the int (* 2.0 (the float (-> this enemy-info default-hit-points)))))
+            )
+          (begin
+            (logclear! (-> this flags) (citizen-flag dark-guard))
+            (set! (-> this hit-points) (-> this enemy-info default-hit-points))
+            )
+          )
+      (crimson-guard-method-225 this (mod-city-roll-war-weapon) #f)
+      (logior! (-> this flags) (citizen-flag sticky-weapon))
+      )
+    )
+  #t
+  )
+
+(defun mod-ins-blue-activated? ((this crimson-blue-guard) (params traffic-object-spawn-params))
+  "*mod-city-blue-activated-hook* under Insurrection: blue rebels roam individually with a
+   randomized ranged weapon (rifle or grenade launcher, 0% taser, no squads), with 8 HP matching yellow guards.
+   Returns #f so the stock lone-guard activation still runs."
+  params
+  (set! (-> this squad-count) 1)
+  (set! (-> this squad-index) 0)
+  (set! (-> this squad-leader) (the-as handle #f))
+  (set! (-> this hit-points) 8)
+  (crimson-guard-method-225 this (mod-city-roll-war-weapon) #f)
+  (logior! (-> this flags) (citizen-flag sticky-weapon))
+  #f
+  )
+
+(defun mod-ins-guard-active-trans ((this crimson-guard))
+  "*mod-city-guard-active-trans-hook* under Insurrection: hunt the opposing faction on sight in
+   the war zone (called from guard.gc + crimson-blue-guard.gc active:trans, already gated on a
+   0.5s settle after entering the state)."
+  (crimson-guard-insurrection-scan this)
+  (none)
+  )
+
+(defun mod-ins-guard-search-trans ((this crimson-guard))
+  "*mod-city-guard-search-trans-hook* under Insurrection: while in the war zone, re-acquire the
+   nearest opposing-faction foe when a guard loses its target in `search` (else stock search,
+   keyed off Jak-only `visible-recently`, leaves it walking forever). Returns 'engaged if a foe
+   was re-acquired, 'idle if the guard should drop back to patrol, or #f when not applicable."
+  (if (and *mod-city-insurrection?*
+           (= (city-get-pos-zone (-> this root trans)) 'conflict))
+      (if (crimson-guard-insurrection-scan this) 'engaged 'idle)
+      #f
+      )
+  )
+
+(defun mod-ins-keep-guard-target? ((p process-focusable))
+  "*mod-city-keep-guard-target-hook* under Insurrection: don't let crimson-guard-method-220 clear
+   a guard-vs-guard traffic-target when the multi-focus flag turns off."
+  (or (type-type? (-> p type) crimson-guard)
+      (type-type? (-> p type) crimson-blue-guard))
+  )
+
+;; ------------------------------------------------------------------------------------------------
+;; 5. DEBUG (REPL): (mod-city-insurrection-debug) -- report zone + guard-pool state from Jak's pos.
+;; ------------------------------------------------------------------------------------------------
+
+(defun mod-city-insurrection-debug ()
+  (let ((engine *traffic-engine*))
+    (format #t "~%--- City Insurrection debug ---~%")
+    (format #t "  peaceful?=~A  insurrection?=~A~%" *mod-city-peaceful?* *mod-city-insurrection?*)
+    (when *target*
+      (format #t "  jak zone (pos)  = ~A~%" (city-get-pos-zone (-> *target* root trans)))
+      )
+    (format #t "  jak zone (curr) = ~A~%" (city-get-current-zone))
+    (format #t "  conflict mask   = #x~X (in-conflict? current=~A)~%"
+            *mod-city-conflict-mask*
+            (= (city-get-current-zone) 'conflict))
+    (format #t "  war music cfg   = ~A (state=~A vol=~f)~%"
+            *mod-city-war-music*
+            *mod-city-war-music-state*
+            (-> *setting-control* user-current music-volume))
+    (when engine
+      (format #t "  guard zone shaped for = ~A (spawns ~A here)  inv-density=~f~%"
+              *mod-city-guard-zone*
+              (case *mod-city-guard-zone* (('blue) "blue") (('conflict) "70/30 (loyalist/rebel)") (else "red"))
+              (-> engine inv-density-factor))
+      (format #t "  crimson-guard-1 / t6 (guard pool A): want=~D target=~D active=~D inactive=~D~%"
+              (-> engine object-type-info-array 6 want-count)
+              (-> engine object-type-info-array 6 target-count)
+              (-> engine object-type-info-array 6 active-count)
+              (-> engine object-type-info-array 6 inactive-count))
+      (format #t "  crimson-guard-2 / t7 (guard pool B): want=~D target=~D active=~D inactive=~D~%"
+              (-> engine object-type-info-array 7 want-count)
+              (-> engine object-type-info-array 7 target-count)
+              (-> engine object-type-info-array 7 active-count)
+              (-> engine object-type-info-array 7 inactive-count))
+      (let ((n-red 0) (n-blue 0))
+        (dotimes (tk 2)
+          (let ((tracker (-> engine tracker-array tk)))
+            (dotimes (i (the-as int (-> tracker active-object-count)))
+              (let ((p (handle->process (-> tracker active-object-list i))))
+                (when (and p (type-type? (-> p type) crimson-guard))
+                  (if (type-type? (-> p type) crimson-blue-guard)
+                      (+! n-blue 1)
+                      (+! n-red 1)
+                      )
+                  )
+                )
+              )
+            )
+          )
+        (format #t "  tracked guards: ~D red, ~D blue~%" n-red n-blue)
+        )
+      (when *target*
+        (let ((r (find-nearest-enemy-guard (the-as process-focusable *target*) #f 409600.0))
+              (b (find-nearest-enemy-guard (the-as process-focusable *target*) #t 409600.0)))
+          (format #t "  nearest red  to jak: ~A~%" r)
+          (format #t "  nearest blue to jak: ~A~%" b)
+          )
+        )
+      )
+    )
+  (none)
+  )

@@ -20,6 +20,7 @@ int fake_iso_FS_Init();
 const char* get_file_path(FileRecord* fr);
 FileRecord* FS_Find(const char* name);
 FileRecord* FS_FindIN(const char* iso_name);
+bool FS_Exists(const char* name);
 uint32_t FS_GetLength(FileRecord* fr);
 void LoadMusicTweaks();
 extern u32 fake_iso_entry_count;

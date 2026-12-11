@@ -1,0 +1,35 @@
+// Haven City Rebellion: what the mod takes from the player's own discs at install (no game file
+// is committed): the blue guard's model and Jak 3's voice lines. scripts/modding/mod_models.py (task modding-models) copies them; the extractor
+// runs it at a launcher install.
+{
+  "games": ["jak2"],
+  // Jak 3 only for the blue guards' voices: without it they speak Jak 2's guard lines
+  "optional_games": ["jak3"],
+  "rips": {
+    "jak2/forresca": "FRA.DGO"
+  },
+  "models": {
+    // the blue guard: Jak 2's Krimzon Guard as ripped (its 38 joints, its 40 clips in the stock
+    // order, all 37 primitives), its red armor turned blue. The dark guard's yellow armor pieces
+    // take the red guard's (then blue) images, as the blue guard of the former committed model.
+    // "common": baked into GAME.fr3 by task extract (crimson-blue-guard-lod0), always resident.
+    "crimson-blue-guard": {
+      "level": "common",
+      "mesh": "jak2/forresca/crimson-guard-lod0.glb",
+      "images": {
+        "darkguard-armshield": "cguardgame-armshield",
+        "darkguard-headshield": "cguardgame-metalered-01",
+        "darkguard-shouldershield": "cguardgame-shouldershield"
+      },
+      "recolor": {"hues": [-15, 15], "rotate": 216, "min_saturation": 0.3, "value": 0.88,
+                  "textures": ["cguardgame-armshield", "cguardgame-metalered-01", "cguardgame-shouldershield",
+                               "darkguard-armshield", "darkguard-headshield", "darkguard-shouldershield"]}
+    }
+  },
+  "files": {
+    // Jak 3's voice lines: the blue guards speak its Freedom League guards' lines, packed by
+    // game.gp's pack-jak3-vags step (pc/features/crimson-blueguard-speech.gc)
+    "custom_assets/jak2/voices/jak3/VAGDIR.AYB": "jak3/VAG/VAGDIR.AYB",
+    "custom_assets/jak2/voices/jak3/VAGWAD.ENG": "jak3/VAG/VAGWAD.ENG"
+  }
+}

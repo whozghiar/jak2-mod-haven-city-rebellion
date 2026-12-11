@@ -7,9 +7,29 @@
 
 ;; DECOMP BEGINS
 
+;; forward-declare the blue crimson-guard variant (custom mod entity, defined in
+;; levels/city/traffic/citizen/crimson-blue-guard.gc) so traffic-object-spawn below can
+;; reference it regardless of file compile order -- same idiom as crimson-guard's own
+;; (declare-type crimson-guard citizen) in traffic-engine.gc.
+(declare-type crimson-blue-guard crimson-guard)
+(define-extern activate-inactive-crimson-blue-guard (function traffic-engine traffic-object-spawn-params crimson-blue-guard))
+
 (define *traffic-engine* (the-as traffic-engine #f))
 
 (define *traffic-fast-spawn* #f)
+
+;; how often ambient traffic spawns the blue crimson-guard variant (crimson-blue-guard, see
+;; levels/city/traffic/citizen/crimson-blue-guard.gc) instead of the stock one -- 1 in N spawns,
+;; using the same "N sets a ratio" convention as traffic-manager's dark-guard-ratio field just
+;; below. 0 disables it (always spawns the stock crimson-guard).
+(define *crimson-blue-guard-ratio* 2)
+
+;; --- Blue Crimson Guard mod: "city mode" hook layer ---------------------------------------------
+;; The *mod-city-*-hook* function pointers (declared in engine/ai/traffic-h.gc) let the optional
+;; City Peaceful / City Insurrection mode libraries (mod-city-peaceful.gc / mod-city-insurrection.gc)
+;; extend the traffic engine without this file knowing anything about them. mod-city-hooks.gc
+;; (always registered) wires each hook to a no-op default or a mode-library function per branch.
+;; This file's only hook call sites: traffic-manager::update and traffic-object-spawn below.
 
 (deftype traffic-manager (process)
   ((traffic-engine    traffic-engine)
@@ -54,6 +74,9 @@
 
 (defmethod update ((this traffic-manager))
   (update-traffic (-> this traffic-engine))
+  ;; Blue Crimson Guard mod: let an optional city-mode library (mod-city-insurrection.gc) re-shape
+  ;; ambient traffic for Jak's current district BEFORE the kill/spawn pass. No-op by default.
+  (*mod-city-traffic-update-hook* this)
   (kill-excess-once this)
   (spawn-all this)
   (if *debug-segment*
@@ -238,9 +261,16 @@
                       (logtest? (-> s0-0 flags) (traffic-type-flags trtflags-3))
                       (< v1-21 (-> s0-0 want-count)))
                   (logclear! (-> spawn-params flags) (traffic-spawn-flags dark-guard))
-                  (when (and (= (-> spawn-params object-type) (traffic-type crimson-guard-1))
-                             (> (-> this dark-guard-ratio) 0)
-                             (zero? (mod v1-21 (-> this dark-guard-ratio))))
+                  ;; MOD crimson-blueguard-insurrection: extend the dark-guard roll to the
+                  ;; secondary guard pools (0 / 2) and add a flag-driven ratio. Gated so that
+                  ;; with *mod-city-insurrection?* #f this is byte-for-byte the stock test
+                  ;; (crimson-guard-1 only, dark-guard-ratio only).
+                  (when (and (or (= (-> spawn-params object-type) (traffic-type crimson-guard-1))
+                                 (and *mod-city-insurrection?*
+                                      (or (= (-> spawn-params object-type) (traffic-type crimson-guard-0))
+                                          (= (-> spawn-params object-type) (traffic-type crimson-guard-2)))))
+                             (or (> (-> this dark-guard-ratio) 0) *mod-city-insurrection?*)
+                             (zero? (mod v1-21 (if (> (-> this dark-guard-ratio) 0) (-> this dark-guard-ratio) 5))))
                     (logior! (-> spawn-params flags) (traffic-spawn-flags dark-guard)))
                   (let ((traffic-obj (traffic-object-spawn this spawn-params)))
                     (cond
@@ -322,6 +352,63 @@
     )
   )
 
+;; DEBUG: spawn a crimson-blue-guard a few meters in front of the player, bypassing the
+;; ambient traffic system entirely (calls citizen-spawn directly, exactly like
+;; traffic-object-spawn does for a real ambient guard). Call from the REPL once booted into
+;; any city level:
+;; Helper for debugging/testing crimson-blue-guard from the OpenGOAL REPL:
+;;   (spawn-crimson-blue-guard-debug 0)   ;; baton/taser guard (short-range `attack` state)
+;;   (spawn-crimson-blue-guard-debug 1)   ;; gun-equipped guard (`gun-shoot`, laser bolts)
+;;   (spawn-crimson-blue-guard-debug 2)   ;; grenade launcher guard (`gun-shoot`, vehicle-grenade)
+;;   (spawn-crimson-blue-guard-debug -1)  ;; random weapon among 0, 1, 2 (same as ambient traffic)
+(defun spawn-crimson-blue-guard-debug ((guard-type int))
+  (let* ((params (new 'stack-no-clear 'traffic-object-spawn-params))
+         (fwd (vector-z-quaternion! (new 'stack-no-clear 'vector) (-> *target* root quat)))
+         )
+    (set! (-> params object-type) (traffic-type crimson-guard-1))
+    (set! (-> params behavior) (the-as uint 2))
+    (set! (-> params id) (the-as uint 0))
+    (vector+float*! (-> params position) (target-pos 0) fwd 8192.0)
+    ;; a real nav-mesh is required here -- citizen's 'traffic-activate handler only runs
+    ;; citizen-init!/set-behavior! (the calls that actually make it visible and behave) when
+    ;; spawn-params nav-mesh is non-#f. Same lookup ctywide-obs.gc uses for a real spawn point.
+    (set! (-> params nav-mesh) (find-nearest-nav-mesh (-> params position) (the-as float #x7f800000)))
+    (set! (-> params nav-branch) #f)
+    (quaternion-copy! (-> params rotation) (-> *target* root quat))
+    (set! (-> params velocity quad) (-> *null-vector* quad))
+    (set! (-> params handle) (the-as handle #f))
+    (set! (-> params guard-type) (the-as uint 0))
+    (set! (-> params user-data) (the-as uint 2))
+    (set! (-> params flags) (traffic-spawn-flags))
+    (set! (-> params proc) #f)
+    (let ((proc (the-as process-drawable #f)))
+      (cond
+        (*traffic-engine*
+         (set! proc (activate-inactive-crimson-blue-guard *traffic-engine* params))
+         )
+        (else
+         (set! proc (citizen-spawn *target* crimson-blue-guard params))
+         (when proc
+           (send-event proc 'traffic-activate params *traffic-engine*)
+           )
+         )
+        )
+      (when proc
+        ;; If a specific guard-type is requested (>= 0), force it explicitly.
+        ;; If guard-type is negative (-1), keep the random weapon rolled in citizen-init!.
+        (if (>= guard-type 0)
+            (crimson-guard-method-225 (the-as crimson-guard proc) (the-as uint guard-type) #f)
+            )
+        )
+      proc
+      )
+    )
+  )
+
+;; NOTE (Blue Crimson Guard mod): spawn-crimson-blue-guard-squad-debug (REPL squad tool) moved to
+;; mod-city-peaceful.gc; mod-city-insurrection-debug + the ambient guard-faction pick moved to
+;; mod-city-insurrection.gc. The base spawn-crimson-blue-guard-debug (single guard) stays above.
+
 (defun traffic-object-spawn ((arg0 process) (arg1 traffic-object-spawn-params))
   (let ((v0-0 (the-as process-drawable #f)))
     (case (-> arg1 object-type)
@@ -370,11 +457,30 @@
       (((traffic-type metalhead-flitter))
        (set! v0-0 (citizen-spawn arg0 metalhead-flitter arg1))
        )
-      (((traffic-type crimson-guard-1))
-       (set! v0-0 (citizen-spawn arg0 crimson-guard arg1))
+      (((traffic-type crimson-guard-1) (traffic-type crimson-guard-2))
+       ;; Ambient city-guard pools. Faction (blue crimson-blue-guard vs stock red crimson-guard)
+       ;; is picked by the *mod-city-guard-spawn-blue-hook* -- stock id-parity blue/red mix by
+       ;; default, per-district under City Insurrection. crimson-guard-2 (7) is wired here for
+       ;; completeness but never actually spawns: lwide-activate below leaves its `level` #f for
+       ;; both lwidea and lwideb, and spawn-all only arms trtflags-3 -- which spawning requires --
+       ;; for a type whose level is active. Nothing should rely on pool 7 producing a guard.
+       (let ((spawn-blue? (*mod-city-guard-spawn-blue-hook* arg1)))
+         (set! v0-0 (citizen-spawn
+                       arg0
+                       (if spawn-blue? crimson-blue-guard crimson-guard)
+                       arg1
+                       ))
+         )
        )
       (((traffic-type crimson-guard-0))
-       (set! v0-0 (citizen-spawn arg0 crimson-guard arg1))
+       ;; Secondary stock pool.
+       (let ((spawn-blue? (*mod-city-guard-spawn-blue-hook* arg1)))
+         (set! v0-0 (citizen-spawn
+                       arg0
+                       (if spawn-blue? crimson-blue-guard crimson-guard)
+                       arg1
+                       ))
+         )
        )
       )
     v0-0
@@ -457,8 +563,12 @@
     (set! (-> traffic-want-counts 14) 7)
     (set! (-> traffic-want-counts 15) 7)
     (set! (-> traffic-want-counts 16) 7)
-    (set! (-> traffic-want-counts 18) 4)
-    (set! (-> traffic-want-counts 19) 3)
+    ;; MOD crimson-blueguard-insurrection: denser ambient guard-vehicle traffic (bike-guard
+    ;; slot 18, hellcat slot 19) for the faction war, but ONLY when the mod is enabled from
+    ;; Debug > Mods. OFF => retail want-counts 4 / 3. (This also seeds *traffic-want-count-base*,
+    ;; which mod-city-insurrection-update-traffic reads, so the OFF restore path is stock too.)
+    (set! (-> traffic-want-counts 18) (if *mod-city-insurrection?* 8 4))
+    (set! (-> traffic-want-counts 19) (if *mod-city-insurrection?* 8 3))
     (set! (-> traffic-want-counts 20) 0)
     (set! (-> traffic-want-counts 0) 15)
     (set! (-> traffic-want-counts 1) 15)
@@ -517,6 +627,8 @@
        )
       (('increase-alert-level)
        (when *target*
+         ;; increase-alert-level self-blocks in the Blue Crimson Guard mod's alert-free zones
+         ;; (via *mod-city-alert-blocked-hook*) -- no wrapper needed here.
          (let ((a1-4 (-> arg3 param 0)))
            (increase-alert-level (-> self traffic-engine) (the-as int a1-4) *target*)
            )
@@ -547,6 +659,11 @@
        )
       (('deactivate-all)
        (deactivate-all (-> self traffic-engine))
+       )
+      (('deactivate-by-type)
+       (let ((a1-type (-> arg3 param 0)))
+         (deactivate-by-type (-> self traffic-engine) (the-as traffic-type a1-type))
+         )
        )
       (('set-target-level)
        (let ((f0-0 (the-as float (-> arg3 param 0))))

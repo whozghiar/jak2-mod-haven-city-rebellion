@@ -18,6 +18,8 @@ The manifest (comments allowed):
   {
     "games": ["jak2", "jak3"],                 // the discs it needs (the extractor checks that
                                                // the player has them)
+    "optional_games": ["jak3"],                // discs used when the player has them: a "files"
+                                               // copy from a missing one is skipped (optional)
     "rips": {"jak2/forresca": "FRA.DGO"},      // each rip folder used below, and its DGO
     "models": {
       "<name>": {
@@ -31,11 +33,15 @@ The manifest (comments allowed):
         "clip_prefix": "",                     // the rip's clip names start with it
         "textures_from": "jak3/ctypesa/crimson-guard-lod0.glb", // images of the same name taken
         "texture_prefix": "cguardgame-",       // from this rip (those starting with the prefix)
+        "images": {"darkguard-armshield": "cguardgame-armshield"},
+                                               // an image of the mesh rip drawn in place of
+                                               // another (optional; before the recolor)
         "recolor": {"hues": [-15, 15], "rotate": 217, "min_saturation": 0.3}
                                                // a color variant: the texels of a hue in hues
                                                // (degrees, lo below 0 wraps around red) and that
                                                // saturated turned by rotate degrees; "textures":
-                                               // [names] limits it to those images (optional)
+                                               // [names] limits it to those images, "value"
+                                               // scales their brightness (optional, 1.0)
       }
     },
     "files": {"custom_assets/jak3/music/X.MUS": "jak2/MUS/DANGER4.MUS"}  // copies from a disc
@@ -221,10 +227,11 @@ def png_encode(width: int, height: int, pixels: bytearray) -> bytes:
             + chunk(b"IDAT", zlib.compress(raw, 9)) + chunk(b"IEND", b""))
 
 
-def recolor_pixels(pixels: bytearray, hues: list[float], rotate: float, min_saturation: float) -> int:
+def recolor_pixels(pixels: bytearray, hues: list[float], rotate: float, min_saturation: float,
+                   value: float = 1.0) -> int:
     """Turn by rotate degrees the hue of the texels whose hue is in hues ([lo, hi] degrees, lo may
     be negative: a window around red) and whose saturation is at least min_saturation, in place
-    (RGBA pixels). Returns the number of texels changed. The mod Haven City: New Dawn's rule
+    (RGBA pixels), their brightness scaled by value. Returns the number of texels changed. The mod Haven City: New Dawn's rule
     (scripts/level_port/common/glb.py there)."""
     lo, hi = hues
     changed = 0
@@ -232,7 +239,7 @@ def recolor_pixels(pixels: bytearray, hues: list[float], rotate: float, min_satu
         h, s, v = colorsys.rgb_to_hsv(pixels[i] / 255, pixels[i + 1] / 255, pixels[i + 2] / 255)
         deg = h * 360.0
         if s >= min_saturation and (lo <= deg <= hi or lo <= deg - 360.0 <= hi):
-            r, g, b = colorsys.hsv_to_rgb(((deg + rotate) % 360.0) / 360.0, s, v)
+            r, g, b = colorsys.hsv_to_rgb(((deg + rotate) % 360.0) / 360.0, s, min(1.0, v * value))
             pixels[i:i + 3] = bytes(int(round(c * 255)) for c in (r, g, b))
             changed += 1
     return changed
@@ -261,14 +268,16 @@ def copy_skeleton(out: Writer, src: Glb) -> tuple[int, dict[int, int]]:
 
 def copy_mesh(out: Writer, src: Glb, mesh_node: int, keep: list[int] | None,
               joint_remap: np.ndarray | None, textures_from: dict[str, tuple[bytes, str]] | None,
-              recolor: dict | None = None, model: str = ""):
+              recolor: dict | None = None, model: str = "", aliases: dict | None = None):
     """Copy the skinned mesh of `src` onto node `mesh_node` of `out`.
 
     keep          primitive indices to keep (None: all)
     joint_remap   JOINTS_0 value map from `src`'s skin to `out`'s (None: unchanged)
     textures_from image name -> pixels replacing `src`'s image of that name
     recolor      the model's recolor rule (None: none); an image it changes is renamed
-                 <image>-<model>"""
+                 <image>-<model>
+    aliases      image name -> name of another image of `src` whose pixels it takes (before the
+                 recolor)"""
     mesh = src.json["meshes"][0]
     prims = mesh["primitives"] if keep is None else [mesh["primitives"][i] for i in keep]
     attr_map: dict[tuple[str, int], int] = {}
@@ -283,12 +292,17 @@ def copy_mesh(out: Writer, src: Glb, mesh_node: int, keep: list[int] | None,
             data, mime = image_bytes(src, img)
             if textures_from and img.get("name") in textures_from:
                 data, mime = textures_from[img["name"]]
+            if aliases and img.get("name") in aliases:
+                other = [i for i in src.json["images"] if i.get("name") == aliases[img["name"]]]
+                if not other:
+                    sys.exit(f"{model}: no image {aliases[img['name']]} in {src.path}")
+                data, mime = image_bytes(src, other[0])
             name = img.get("name", f"image{index}")
             if (recolor and mime == "image/png"
                     and ("textures" not in recolor or name in recolor["textures"])):
                 width, height, pixels = png_decode(data)
                 if recolor_pixels(pixels, recolor["hues"], recolor["rotate"],
-                                  recolor.get("min_saturation", 0.0)):
+                                  recolor.get("min_saturation", 0.0), recolor.get("value", 1.0)):
                     data, name = png_encode(width, height, pixels), f"{name}-{model}"
             out.json["images"].append({"name": name, "mimeType": mime,
                                        "bufferView": out.view(data)})
@@ -489,7 +503,8 @@ def build_model(ctx: Context, name: str, entry: dict) -> "Writer":
         if worst > 1e-3:
             sys.exit(f"{name}: the bind poses of the mesh and the skeleton differ (max {worst})")
     mesh_node, node_map = copy_skeleton(out, anim_src)
-    copy_mesh(out, mesh, mesh_node, entry.get("prims"), remap, textures, entry.get("recolor"), name)
+    copy_mesh(out, mesh, mesh_node, entry.get("prims"), remap, textures, entry.get("recolor"), name,
+              entry.get("images"))
     copy_animations(out, anim_src, node_map, entry.get("padding", 0), entry.get("clips"),
                     entry.get("clip_prefix", ""))
     out.json["meshes"][0]["name"] = f"{name}-lod0"
@@ -517,7 +532,9 @@ def run_game(ctx: Context, game: str, check: bool) -> int:
     manifest = read_jsonc(ctx.root / "custom_assets" / game / "models" / "models.jsonc")
     if check:
         wanted = [p for n, e in manifest.get("models", {}).items() for p in model_paths(game, n, e)]
-        wanted += [Path(p) for p in manifest.get("files", {})]
+        optional = set(manifest.get("optional_games", []))
+        wanted += [Path(p) for p, ref in manifest.get("files", {}).items()
+                   if ref.split("/", 1)[0] not in optional]
         bad = [str(p) for p in wanted if not (ctx.root / p).exists()]
         print(f"  {'missing: ' + ', '.join(bad) if bad else 'everything is there'}")
         return 1 if bad else 0
@@ -530,9 +547,13 @@ def run_game(ctx: Context, game: str, check: bool) -> int:
             changed |= write_if_changed(ctx.root / path, data)
         print(f"  {name}: {len(model.json['meshes'][0]['primitives'])} primitives, "
               f"{len(model.json.get('animations', []))} clips" + ("" if changed else " (unchanged)"))
+    optional = set(manifest.get("optional_games", []))
     for dest, ref in manifest.get("files", {}).items():
         src_game, rel = ref.split("/", 1)
         src = ctx.iso(src_game) / rel
+        if not src.exists() and src_game in optional:
+            print(f"  {dest}: skipped, no {src} ({src_game} is optional and not installed)")
+            continue
         if not src.exists():
             sys.exit(f"{dest}: no {src} (the disc of {src_game})")
         changed = write_if_changed(ctx.root / dest, src.read_bytes())

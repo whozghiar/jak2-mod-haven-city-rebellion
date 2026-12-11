@@ -116,6 +116,7 @@ MakeSystem::MakeSystem(const std::optional<REPL::Config> repl_config, const std:
   add_tool<BuildActor3Tool>();
   add_tool<BuildSbkTool>();
   add_tool<AppendSbkTool>();
+  add_tool<PackJak3VagsTool>();  // MOD haven-city-rebellion: Jak 3 voice lines for Jak 2
 }
 
 /*!

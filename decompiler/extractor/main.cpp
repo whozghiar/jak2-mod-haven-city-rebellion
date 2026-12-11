@@ -343,7 +343,7 @@ ExtractorErrorCode run_level_ports(const fs::path& iso_data_path, const std::str
  * Before the decompile, make the mod's models (and the other files its models.jsonc copies from a
  * disc) with the mod_models executable its release ships next to this extractor, from the player's
  * extracted discs: this game's (iso_data_path) and the other games' the manifest lists ("games",
- * found by find_game_iso). Nothing to do without a manifest, without mod_models (a development
+ * found by find_game_iso; "optional_games" only when installed). Nothing to do without a manifest, without mod_models (a development
  * checkout, where `task modding-models` runs the tool), or in an extraction the tool runs itself
  * (OG_MOD_MODELS set: it rips a few levels with this extractor). Returns SUCCESS,
  * LEVEL_PORT_SOURCE_GAME_MISSING (another game the models need isn't installed) or
@@ -380,6 +380,20 @@ ExtractorErrorCode run_mod_models(const fs::path& iso_data_path, const std::stri
           "{0} in the OpenGOAL Launcher (and let it finish), then reinstall this mod.",
           title);
       return ExtractorErrorCode::LEVEL_PORT_SOURCE_GAME_MISSING;
+    }
+    args.push_back("--iso");
+    args.push_back(game + "=" + iso->string());
+  }
+  // the games the mod uses when they are installed ("optional_games"): without one, mod_models
+  // skips the files it would copy from that disc, and the install goes on
+  const auto optional_games =
+      parse_commented_json(file_util::read_text_file(manifest), manifest.string())
+          .value("optional_games", std::vector<std::string>{});
+  for (const auto& game : optional_games) {
+    const auto iso = find_game_iso(game, iso_data_path);
+    if (!iso) {
+      lg::info("mod models: {} isn't installed, the mod goes without what it takes from it", game);
+      continue;
     }
     args.push_back("--iso");
     args.push_back(game + "=" + iso->string());

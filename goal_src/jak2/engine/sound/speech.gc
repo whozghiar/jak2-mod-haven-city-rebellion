@@ -5,6 +5,9 @@
 ;; name in dgo: speech
 ;; dgos: ENGINE, GAME
 
+;; MOD haven-city-rebellion: pc/features/crimson-blueguard-speech.gc (GAME)
+(define-extern blue-guard-speech-request (function speech-channel process-drawable speech-type symbol))
+
 ;; DECOMP BEGINS
 
 (defmethod speech-channel-method-12 ((this speech-channel))
@@ -178,6 +181,11 @@
   )
 
 (defmethod speech-channel-method-9 ((this speech-channel) (arg0 process-drawable) (arg1 speech-type))
+  ;; MOD haven-city-rebellion: City Insurrection's guards take their request there (blue guards'
+  ;; Jak 3 lines, the factions alternating); #f for everything else, which stays stock.
+  (if (blue-guard-speech-request this arg0 arg1)
+      (return 0)
+      )
   (let ((f0-0 (vector-vector-distance-squared (-> arg0 root trans) (-> this target-pos))))
     (when (< f0-0 (square 245760.0))
       (let ((f0-2 (+ (* f0-0 (/ -1.0 (square 409600.0))) (the float (-> this speech-table arg1 priority)))))

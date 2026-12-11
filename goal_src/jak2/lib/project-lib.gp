@@ -141,9 +141,13 @@
               :tool 'build-level2
               :out '(,(string-append "$OUT/obj/" name ".go")))))
 
-(defmacro build-actor (name &key (gen-mesh #f) &key (force-run #f) &key (texture-bucket 0) &key (framerate 60.0) &key (master-art-group #f) &key (master-ag-map ()) &key (joint-channel 6))
+;; :native-header #t pads the art-group header to the same 4-slot layout (jgeo, lod0-mg,
+;; lod2-mg, shadow-mg) native characters use, instead of the tool's normal 2-slot header.
+;; Use this when reskinning an existing character so its animation slot indices land at the
+;; SAME numbers as the original (see docs/modding/current_mod/blue_guard_reskin_readme.md).
+(defmacro build-actor (name &key (gen-mesh #f) &key (force-run #f) &key (texture-bucket 0) &key (framerate 60.0) &key (master-art-group #f) &key (master-ag-map ()) &key (joint-channel 6) &key (native-header #f))
   (let* ((path (string-append "custom_assets/jak2/models/custom_levels/" name ".glb")))
-    `(defstep :in '(,path ,gen-mesh ,force-run ,texture-bucket ,framerate ,master-art-group ,master-ag-map ,joint-channel)
+    `(defstep :in '(,path ,gen-mesh ,force-run ,texture-bucket ,framerate ,master-art-group ,master-ag-map ,joint-channel ,native-header)
               :tool 'build-actor2
               :out '(,(string-append "$OUT/obj/" name "-ag.go")))))
 
@@ -189,6 +193,26 @@
        (set! *all-sbk* (cons ,out-name *all-sbk*))
        (defstep :in '(,base-path ,src-path ,(symbol->string force-run) ,only-names)
                 :tool 'append-sbk
+                :out '(,out-name)))))
+
+;; custom sound import: build a brand-new, self-contained sound bank from scratch.
+;; - name: the output .SBK name (without extension); it ends up at $OUT/iso/<name>.SBK
+;;   and must match the string passed to `sound-bank-load` at runtime.
+;; - src-dir: folder under custom_assets/jak2/sounds/sfx/ holding a metadata.txt + wavs
+;;   (same layout the decompiler's SBK extractor produces).
+;; - bank-id: numeric id written into the SBlk header (default 0).
+;; - only-names: restrict to these sound names (as written in metadata.txt); empty = all.
+;; NOTE: a new bank needs a free overlord sound-bank slot at runtime. jak2 has three
+;; dedicated slots (common / gun / board) plus a small rotating pool for level banks.
+;; If you are adding globally-available sounds, prefer `append-sbk` onto COMMON instead
+;; (and drop "COMMON" from the copy-sbk-files list in game.gp so the outputs don't clash).
+(defmacro build-sbk (name src-dir &key (force-run #f) &key (bank-id 0) &key (only-names ()))
+  (let* ((src-path (string-append "custom_assets/jak2/sounds/sfx/" src-dir "/"))
+         (out-name (string-append "$OUT/iso/" name ".SBK")))
+    `(begin
+       (set! *all-sbk* (cons ,out-name *all-sbk*))
+       (defstep :in '(,src-path ,(symbol->string force-run) ,bank-id "#f" ,only-names)
+                :tool 'build-sbk
                 :out '(,out-name)))))
 
 (defmacro copy-mus-files (&rest files)

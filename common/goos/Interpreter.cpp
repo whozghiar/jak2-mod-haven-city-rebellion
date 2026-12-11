@@ -69,6 +69,7 @@ Interpreter::Interpreter(const std::string& username) {
                       {"inspect", &Interpreter::eval_inspect},
                       {"load-file", &Interpreter::eval_load_file},
                       {"try-load-file", &Interpreter::eval_try_load_file},
+                      {"file-exists?", &Interpreter::eval_file_exists},  // MOD haven-city-rebellion
                       {"eq?", &Interpreter::eval_equals},
                       {"gensym", &Interpreter::eval_gensym},
                       {"eval", &Interpreter::eval_eval},
@@ -1216,6 +1217,21 @@ Object Interpreter::eval_read_file(const Object& form,
 /*!
  * Combines read-file and eval to load in a file.
  */
+/*!
+ * MOD haven-city-rebellion: does this file exist? (a path relative to the project root, like
+ * load-file's). Lets a build script skip the steps whose inputs only some setups have (another
+ * game's files copied from the player's disc).
+ */
+Object Interpreter::eval_file_exists(const Object& form,
+                                     Arguments& args,
+                                     const std::shared_ptr<EnvironmentObject>& env) {
+  (void)env;
+  vararg_check(form, args, {ObjectType::STRING}, {});
+  return fs::exists(file_util::get_file_path({args.unnamed.at(0).as_string()->data}))
+             ? m_true_object
+             : m_false_object;
+}
+
 Object Interpreter::eval_load_file(const Object& form,
                                    Arguments& args,
                                    const std::shared_ptr<EnvironmentObject>& env) {

@@ -1,0 +1,941 @@
+;;-*-Lisp-*-
+(in-package goal)
+
+;; name: crimson-blue-guard.gc
+;; Blue-recolored Crimson Guard variant (custom mod entity, not part of the original game).
+;;
+;; ARCHITECTURE & ASSETS:
+;; - Visuals & Skeleton: The 3D model geometry and textures are compiled via build-actor:
+;;   - custom_assets/jak2/models/custom_levels/crimson-blue-guard.glb (Circuit 1, actor art-group)
+;;   - custom_assets/jak2/models/common/crimson-blue-guard-lod0.glb (Circuit 2, PC FR3 renderer)
+;;   Both share the pristine 38-bone skeleton with native joint indices:
+;;   Joint 14: "blast" (at gun barrel tip)
+;;   Joint 15: "dirblast" (forward direction vector from gun barrel)
+;;   This guarantees gunshots and taser lightning fire exactly from the muzzle.
+;;
+;; - Animations: the red guard's own.
+;;   Built with :native-header #t, padding slots 2 & 3 so animation slots 4..43 align 1:1
+;;   with crimson-guard-ag. Right after its skeleton is set up, the guard's draw takes the stock
+;;   crimson-guard-ag as the art group its clips are looked up in (crimson-blue-guard-wear-red-clips):
+;;   every state plays the red guard's clips at the red guard's pace, with their effect frames
+;;   (footsteps, the death clip's 'event-death); its blue mesh stays.
+;;
+;; - Death: the red guard's own, through the stock die / knocked / die-falling states.
+;;   Only the effect differs: the stock 'death-default sets the draw's death-timer, which sends
+;;   the mesh to the generic renderer, and a build-actor model's merc-ctrl is a dummy that
+;;   crashes it (exit status 5). The guard's effect-control asks the guard first (ecf0, the
+;;   stock citizen-enemy hook), and the guard answers 'death-default with the same cloud made by
+;;   hand: "enemy-fizz", 'death-start, purple sparks (part 73) over the body for the effect's
+;;   15 frames, the mesh hidden from the 4th, then 'death-end (crimson-blue-guard-death-cloud).
+;;
+;; - Faction & Behavior:
+;;   Inherited from crimson-guard, with passive alert handling toward Jak:
+;;   - citizen-init! keeps the non-Jak-targeting spec so it does not attack Jak during city alerts.
+;;   - general-event-handler makes it personally hostile toward Jak only if Jak attacks it.
+;;   - crimson-blue-guard-attack-guards allows manually provoking a fight against red guards.
+
+
+(define-extern merc-death-spawn (function int vector vector none))
+(define-extern citizen-spawn (function process type traffic-object-spawn-params process-drawable))
+
+(deftype crimson-blue-guard (crimson-guard)
+  ((squad-count     int8)
+   (squad-index     int8)
+   (squad-leader    handle)
+   (squad-members   handle  3)
+   (squad-offset    vector  :inline)
+   )
+  )
+
+(define-extern crimson-blue-guard-attack-guards (function crimson-blue-guard none))
+;; mod-city-insurrection.gc is registered after this file in game.gp, so forward-declare its
+;; war-zone weapon roll the same way the helpers above are declared.
+(define-extern mod-city-roll-war-weapon (function uint))
+
+(def-art-elt crimson-blue-guard-ag crimson-blue-guard-lod0-jg 0)
+(def-art-elt crimson-blue-guard-ag crimson-blue-guard-lod0-mg 1)
+
+(defskelgroup skel-crimson-blue-guard crimson-blue-guard crimson-blue-guard-lod0-jg -1
+              ((crimson-blue-guard-lod0-mg (meters 999999)))
+              :bounds (static-spherem 0 0 0 5)
+              :origin-joint-index 3
+              )
+
+(defun crimson-blue-guard-wear-red-clips ((this crimson-blue-guard))
+  "Called by init-enemy! right after initialize-skeleton: the blue guard plays the red guard's
+   clips. Its draw takes crimson-guard-ag, found in the guard's own level (every DGO that carries
+   crimson-blue-guard-ag carries crimson-guard-ag), as the art group its clips are looked up in,
+   when that art group has the blue model's joint count (both are the stock 38-joint skeleton);
+   its blue meshes (lods, set up from its own art group) stay. The search reads the level's art
+   directory only: load-to-heap-by-name would load the file from disk in a debug boot.
+   It also gets an effect-control, which initialize-skeleton only makes for a model with an
+   effect-name lump (build-actor models have none): without it the clips' effect frames
+   (footsteps, the death clip's 'event-death) never run. ecf0 makes the effect-control ask the
+   guard ('effect-control) before each effect, so the guard can answer 'death-default itself
+   (general-event-handler). Returns nothing. Side effects: the draw-control's art-group, an
+   effect-control on the process heap (init time, before the heap is shrunk)."
+  (let ((dir (-> this level art-group))
+        (red (the-as art-group #f))
+        )
+    (dotimes (i (-> dir string-array length))
+      (if (string= (-> dir string-array i) "crimson-guard")
+          (set! red (-> dir art-group-array i))
+          )
+      )
+    (when (and red
+               (= (-> red type) art-group)
+               (= (-> (the-as art-joint-geo (-> red data 0)) length) (-> this draw jgeo length))
+               )
+      (set! (-> this draw art-group) red)
+      )
+    )
+  (when (not (-> this skel effect))
+    (let ((ec (the-as effect-control ((method-of-type object new) 'process effect-control (the-as int (-> effect-control size))))))
+      (set! (-> ec process) this)
+      (set! (-> ec flags) (effect-control-flag ecf0))
+      (set! (-> ec last-frame-group) #f)
+      (set! (-> ec last-frame-num) 0.0)
+      (set! (-> ec channel-offset) 0)
+      (set! (-> ec res) #f)
+      (set! (-> ec name) #f)
+      (set! (-> ec param) (the-as uint 0))
+      (set! (-> this skel effect) ec)
+      )
+    )
+  (none)
+  )
+
+(defmethod init-enemy! ((this crimson-blue-guard))
+  "Identical to crimson-guard's init-enemy!, except it binds skel-crimson-blue-guard, then plays the
+   red guard's clips (crimson-blue-guard-wear-red-clips)."
+  (initialize-skeleton
+    this
+    (the-as skeleton-group (art-group-get-by-name *level* "skel-crimson-blue-guard" (the-as (pointer uint32) #f)))
+    (the-as pair 0)
+    )
+  (crimson-blue-guard-wear-red-clips this)
+  (set! (-> this joint) (new 'process 'joint-mod (joint-mod-mode joint-set*-world) this 4))
+  (set! (-> this info) *crimson-guard-global-info*)
+  (init-enemy-behaviour-and-stats! this *crimson-guard-nav-enemy-info*)
+  (let ((v1-7 (-> this nav)))
+    (set! (-> v1-7 speed-scale) 1.0)
+    )
+  0
+  (set! (-> this draw lod-set lod 0 dist) 143360.0)
+  (set! (-> this draw lod-set lod 1 dist) 491520.0)
+  (set! (-> this anim-shuffle) 5)
+  (set! (-> this anim-walk) 5)
+  (set! (-> this speed-walk) 12288.0)
+  (set! (-> this dist-walk-anim) 12288.0)
+  (set! (-> this dist-run-anim) 34078.72)
+  (set! (-> this anim-run) 6)
+  (set! (-> this speed-run) 49152.0)
+  (set! (-> this anim-get-up-front) 33)
+  (set! (-> this anim-get-up-back) 34)
+  (set! (-> this l-control) (new 'process 'lightning-control (-> *lightning-spec-id-table* 13) this 0.0))
+  (set! (-> this l-control state points-to-draw) 0)
+  (set! (-> this water-anim) -1)
+  (set! (-> this minimap) #f)
+  (set! (-> this hit-points) 8)
+  (set! (-> this squad-count) 1)
+  (set! (-> this squad-index) 0)
+  (set! (-> this squad-leader) (process->handle this))
+  (set! (-> this squad-members 0) (process->handle this))
+  (set! (-> this squad-members 1) (the-as handle #f))
+  (set! (-> this squad-members 2) (the-as handle #f))
+  (vector-reset! (-> this squad-offset))
+  (none)
+  )
+
+(defmethod citizen-init! ((this crimson-blue-guard))
+  "Same as crimson-guard's citizen-init!, except this variant never opportunistically
+   targets Jak on its own, has 8 HP (matching yellow elite dark-guards), rolls a random
+   weapon loadout (tazer, rifle, grenade), and registers its own blue minimap frustum icon."
+  (if (not (-> this minimap))
+      (set! (-> this minimap) (add-icon! *minimap* this (the-as uint (minimap-class blue-guard-frustum)) (the-as int #f) (the-as vector #t) 0))
+      )
+  ((method-of-type crimson-guard citizen-init!) this)
+  (reset-to-collide-spec (-> this focus) (collide-spec enemy hit-by-others-list bot-targetable))
+  (when (-> this root)
+    (set! (-> this root event-self) 'touched)
+    )
+  (set! (-> this hit-points) 8)
+  ;; In insurrection mode: no taser, grenade launcher 1 time in 3 (mod-city-roll-war-weapon).
+  ;; Otherwise the stock even spread over 0 (taser), 1 (rifle), 2 (grenade launcher).
+  (if *mod-city-insurrection?*
+      (crimson-guard-method-225 this (mod-city-roll-war-weapon) #f)
+      (crimson-guard-method-225 this (the-as uint (rand-vu-int-count 3)) #f)
+      )
+  (logior! (-> this flags) (citizen-flag sticky-weapon))
+  (none)
+  )
+
+(defun crimson-blue-guard-alert-squad ((this crimson-blue-guard) (attacker process-focusable))
+  "Alert all other squad members to retaliate against the specified attacker."
+  (when (> (-> this squad-count) 1)
+    (dotimes (i (-> this squad-count))
+      (let ((member-h (-> this squad-members i)))
+        (when (and (!= member-h (process->handle this))
+                   (handle->process member-h))
+          (send-event (handle->process member-h) 'squad-member-attacked attacker)
+          )
+        )
+      )
+    )
+  (none)
+  )
+
+;; NOTE (Blue Crimson Guard mod): crimson-blue-guard-setup-squad + spawn-crimson-blue-guard-squad-ambient
+;; moved to mod-city-peaceful.gc (only City Peaceful forms squads). The squad-* deftype fields and
+;; the 'squad-* event cases below stay here as inert plumbing -- they do nothing unless a squad is
+;; actually formed, and crimson-blue-guard-alert-squad is a no-op when squad-count <= 1.
+
+(defun get-inactive-crimson-blue-guard-handle ((engine traffic-engine) (params traffic-object-spawn-params))
+  "Finds an inactive crimson-blue-guard handle in traffic-engine (checking crimson-guard-1 then crimson-guard-0),
+   and updates params object-type to match the pool where it was found."
+  (when engine
+    (let ((type-info (-> engine object-type-info-array (traffic-type crimson-guard-1))))
+      (dotimes (i (-> type-info inactive-count))
+        (let* ((h (-> type-info array i))
+               (p (handle->process h))
+               )
+          (when (and p (type? p crimson-blue-guard))
+            (set! (-> params object-type) (traffic-type crimson-guard-1))
+            (return h)
+            )
+          )
+        )
+      )
+    (let ((type-info-0 (-> engine object-type-info-array (traffic-type crimson-guard-0))))
+      (dotimes (i (-> type-info-0 inactive-count))
+        (let* ((h (-> type-info-0 array i))
+               (p (handle->process h))
+               )
+          (when (and p (type? p crimson-blue-guard))
+            (set! (-> params object-type) (traffic-type crimson-guard-0))
+            (return h)
+            )
+          )
+        )
+      )
+    )
+  (the-as handle #f)
+  )
+
+(defun activate-inactive-crimson-blue-guard ((engine traffic-engine) (params traffic-object-spawn-params))
+  "Pulls an inactive crimson-blue-guard from the traffic-engine pool and activates it."
+  (let ((h (get-inactive-crimson-blue-guard-handle engine params)))
+    (when (handle->process h)
+      (set! (-> params handle) h)
+      (activate-by-handle engine params)
+      (let ((proc (the-as crimson-blue-guard (-> params proc))))
+        (when proc
+          (logclear! (-> proc focus-status) (focus-status inactive))
+          )
+        proc
+        )
+      )
+    )
+  )
+
+;; Sparks launched each frame of the death cloud. The stock effect launches one by every 10th to
+;; 19th vertex of the mesh each frame (generic-merc-death, mips2c generic_merc.cpp); this is the
+;; count made by hand around the joints, tuned against a red guard's death side by side. REPL-tunable.
+(define *crimson-blue-guard-death-sparks* 152)
+
+(defbehavior crimson-blue-guard-death-cloud process ()
+  "The code of the small child process a dying blue guard spawns (crimson-blue-guard-start-death):
+   the stock death-default effect (merc-death.gc: 75 ticks, mesh drawn for 4 frames, part 73)
+   made by hand. For as many frames as the stock effect lasts (its timer over the display's
+   time factor, at least 2), launches *crimson-blue-guard-death-sparks* purple sparks at random
+   joints of the guard, each scattered by up to 30 cm, hides the guard's mesh from the 4th frame,
+   then sends it 'death-end, as the foreground does when a death-timer runs out. The guard's
+   die states wait for their children before cleanup-for-death, so the cloud always ends.
+   Stops early if the guard is no longer dying (pooled again). The guard is looked up from the
+   parent pointer after each suspend: its process heap can be compacted meanwhile, which moves it.
+   Returns nothing."
+  (let ((guard (the-as crimson-blue-guard (ppointer->process (-> self parent))))
+        (pos (new 'stack-no-clear 'vector))
+        (frames (max 2 (the int (/ (the float (-> death-default timer)) (-> *display* time-factor)))))
+        (frame 0)
+        )
+    (while (and (< frame frames) guard (focus-test? guard dead))
+      (if (= frame 4)
+          (logior! (-> guard draw status) (draw-control-status no-draw))
+          )
+      (let ((joints (-> guard node-list length)))
+        (dotimes (i *crimson-blue-guard-death-sparks*)
+          (vector<-cspace! pos (-> guard node-list data (rand-vu-int-count joints)))
+          (+! (-> pos x) (rand-vu-float-range -1228.8 1228.8))
+          (+! (-> pos y) (rand-vu-float-range -1228.8 1228.8))
+          (+! (-> pos z) (rand-vu-float-range -1228.8 1228.8))
+          (merc-death-spawn (the-as int (-> death-default effect)) pos pos)
+          )
+        )
+      (suspend)
+      (set! guard (the-as crimson-blue-guard (ppointer->process (-> self parent))))
+      (+! frame 1)
+      )
+    (if (and (= frame frames) guard (focus-test? guard dead))
+        (send-event guard 'death-end)
+        )
+    )
+  (none)
+  )
+
+(defun crimson-blue-guard-start-death ((this crimson-blue-guard))
+  "Called by general-event-handler when the guard's effect-control is about to run 'death-default
+   (the death clip's 'event-death, through crimson-guard's handler): what the stock death-info
+   branch of do-effect does (effect-control.gc), without the death-timer. Runs once, only for a
+   guard already dying (effect-control-flag ecf1, set by dying, the stock condition). Plays
+   death-default's sound, sends 'death-start (enemy: the death-start flag, the pickup drop, the
+   parent's 'child-die) and spawns the cloud (crimson-blue-guard-death-cloud) as its child; with
+   no process left for it, the guard just vanishes ('death-end). Returns #t: the stock effect is
+   skipped."
+  (when (and (logtest? (-> this skel effect flags) (effect-control-flag ecf1))
+             (not (logtest? (enemy-flag death-start) (-> this enemy-flags)))
+             )
+    (sound-play "enemy-fizz" :position (-> this root trans))
+    (send-event this 'death-start death-default)
+    (if (not (process-spawn-function process crimson-blue-guard-death-cloud :to this))
+        (send-event this 'death-end)
+        )
+    )
+  #t
+  )
+
+(defun crimson-blue-guard-friendly-attacker? ((this crimson-blue-guard) (attacker process))
+  "Returns #t if the attacker process is a crimson-blue-guard or a projectile spawned by one."
+  (when attacker
+    (let ((real-attacker attacker))
+      (if (type? real-attacker projectile)
+          (let ((owner (handle->process (-> (the-as projectile real-attacker) notify-handle))))
+            (if owner
+                (set! real-attacker owner)
+                (if (-> real-attacker parent)
+                    (set! real-attacker (the-as process (ppointer->process (-> real-attacker parent))))
+                    )
+                )
+            )
+          )
+      (when (and real-attacker (type? real-attacker crimson-blue-guard))
+        (return #t)
+        )
+      )
+    )
+  #f
+  )
+
+(defmethod general-event-handler ((this crimson-blue-guard) (arg0 process) (arg1 int) (arg2 symbol) (arg3 event-message-block))
+  "The only behavioral difference from crimson-guard: this variant never becomes hostile
+   toward Jak from a general city alert, only from being personally hit/shot/shot-near by
+   him -- and even then, without ever raising the city-wide alert.
+   Also coordinates mutual defense and squad leadership across linked squad members.
+   Completely filters out friendly fire and infighting from within the squad/faction."
+  (case arg2
+    (('attack 'touch 'touched)
+     (when (crimson-blue-guard-friendly-attacker? this arg0)
+       (return #f)
+       )
+     ((method-of-type crimson-guard general-event-handler) this arg0 arg1 arg2 arg3)
+     )
+    (('hit 'hit-flinch 'hit-knocked)
+     (let ((attacker (the-as process-focusable (as-type (handle->process (-> this incoming attacker-handle)) process-focusable))))
+       (when (or (not attacker) (crimson-blue-guard-friendly-attacker? this attacker))
+         (return #f)
+         )
+       (logior! (-> this flags) (citizen-flag hostile))
+       (speech-control-method-12 *speech-control* this (speech-type speech-type-11))
+       (set! (-> this traffic-target-status handle) (process->handle attacker))
+       (try-update-focus (-> this focus) attacker this)
+       (set-time! (-> this last-time-see-target))
+       ;; Alert other squad members to retaliate together
+       (crimson-blue-guard-alert-squad this attacker)
+       )
+     ((method-of-type nav-enemy general-event-handler) this arg0 arg1 arg2 arg3)
+     )
+    (('squad-member-attacked)
+     (let ((attacker (the-as process-focusable (-> arg3 param 0))))
+       (when (and attacker
+                  (not (focus-test? this dead))
+                  (not (crimson-blue-guard-friendly-attacker? this attacker)))
+         (logior! (-> this flags) (citizen-flag hostile))
+         (set! (-> this traffic-target-status handle) (process->handle attacker))
+         (try-update-focus (-> this focus) attacker this)
+         (set-time! (-> this last-time-see-target))
+         (if (and (not (and (-> this next-state) (= (-> this next-state name) 'jump)))
+                  (not (and (-> this next-state) (= (-> this next-state name) 'exit-transport)))
+                  (not (and (-> this next-state) (= (-> this next-state name) 'die)))
+                  (not (and (-> this next-state) (= (-> this next-state name) 'knocked)))
+                  )
+             (go-hostile this)
+             )
+         )
+       )
+     #t
+     )
+    (('squad-new-leader)
+     (let ((new-leader (the-as handle (-> arg3 param 0))))
+       (set! (-> this squad-leader) new-leader)
+       )
+     #t
+     )
+    (('squad-member-died)
+     (let ((dead-h (the-as handle (-> arg3 param 0))))
+       (dotimes (i (-> this squad-count))
+         (when (= (-> this squad-members i) dead-h)
+           (set! (-> this squad-members i) (the-as handle #f))
+           )
+         )
+       (when (= (-> this squad-leader) dead-h)
+         (if (= (-> this squad-index) 1)
+             (begin
+               (set! (-> this squad-index) 0)
+               (set! (-> this squad-leader) (process->handle this))
+               (vector-reset! (-> this squad-offset))
+               (dotimes (i (-> this squad-count))
+                 (let ((mh (-> this squad-members i)))
+                   (when (and mh (!= mh (process->handle this)) (handle->process mh))
+                     (send-event (handle->process mh) 'squad-new-leader (process->handle this))
+                     )
+                   )
+                 )
+               )
+             )
+         )
+       )
+     #t
+     )
+    (('panic)
+     (set-time! (-> this last-danger-time))
+     (let ((danger-info (the-as traffic-danger-info (-> arg3 param 0))))
+       (case (-> danger-info danger-type)
+         (((traffic-danger-type tdt7))
+          (set! (-> this cp-factor) 20.0)
+          (let ((source (the-as process-focusable (as-type (handle->process (-> danger-info handle)) process-focusable))))
+            (if (not (and source (logtest? (-> source mask) (process-mask target))))
+                (trigger-alert this 1 (the-as target source))
+                )
+            )
+          )
+         )
+       )
+     )
+    (('clear-path)
+     (set-time! (-> this last-danger-time))
+     (let ((v1-44 (the-as traffic-danger-info (-> arg3 param 0))))
+       (set! (-> this cp-valid?) #t)
+       (set! (-> this cp-sphere quad) (-> v1-44 sphere quad))
+       (set! (-> this cp-vec quad) (-> v1-44 velocity quad))
+       )
+     (let ((s5-2 (-> this cp-plane)))
+       (set! (-> s5-2 quad) (-> this cp-vec quad))
+       (set! (-> s5-2 y) 0.0)
+       (vector-rotate90-around-y! s5-2 s5-2)
+       (vector-normalize! s5-2 1.0)
+       (set! (-> s5-2 w) (- (vector-dot (the-as vector s5-2) (the-as vector (-> this cp-sphere)))))
+       )
+     (set! (-> this cp-exit-time) (the-as time-frame (+ (current-time) (seconds 1))))
+     )
+    (('traffic-activate)
+     (let ((params (the-as traffic-object-spawn-params (-> arg3 param 0))))
+       ;; Stock activation (nav setup / citizen-init! / set-behavior! via the parent handler)...
+       ((method-of-type crimson-guard general-event-handler) this arg0 arg1 arg2 arg3)
+       ;; ...then let an optional city-mode library add its own behaviour on top: City Peaceful
+       ;; forms a patrol squad around a fresh ambient leader; City Insurrection re-rolls the
+       ;; weapon and keeps the guard solo. No-op by default.
+       (*mod-city-blue-activated-hook* this params)
+       )
+     #t
+     )
+    (('traffic-off 'traffic-off-force)
+     (set! (-> this squad-count) 1)
+     (set! (-> this squad-index) 0)
+     (set! (-> this squad-leader) (the-as handle #f))
+     ((method-of-type crimson-guard general-event-handler) this arg0 arg1 arg2 arg3)
+     )
+    (('alert-begin 'alert-end 'end-pursuit)
+     ;; Deliberately ignore general city alerts for peaceful blue guards.
+     ;; Blue guards never participate in city alerts and only fight in self/squad defense.
+     #f
+     )
+    (('effect-control)
+     ;; Asked by the guard's effect-control before each effect (ecf0, crimson-blue-guard-wear-red-clips).
+     ;; 'death-default (sent by crimson-guard's 'event-death case, from the death clips) would set
+     ;; the death-timer that crashes the generic renderer on this build-actor model: the guard
+     ;; makes the same cloud itself and returns #t, which skips the stock effect. Every other
+     ;; effect (footsteps...) gets #f and runs stock.
+     (case (-> arg3 param 0)
+       (('death-default)
+        (crimson-blue-guard-start-death this)
+        )
+       (else
+         #f
+         )
+       )
+     )
+    (else
+      ((method-of-type crimson-guard general-event-handler) this arg0 arg1 arg2 arg3)
+      )
+    )
+  )
+
+;; NOTE (Blue Crimson Guard mod): there is deliberately NO crimson-guard-method-214 override here.
+;; This variant's muzzle is native joint 14 ("blast"), the same joint the parent reads, and the
+;; grenade launcher is keyed off `guard-type` 2, which blue and red guards share. The override that
+;; used to sit here was a verbatim copy of the parent's grenade branch minus its
+;; `*mod-city-insurrection?*` gate and minus the 2-second cooldown, so every blue guard threw a
+;; grenade on every single shot. Inheriting guard.gc's method-214 gives one implementation, gated
+;; and rate-limited exactly like the sibling crimson-blueguard branches.
+
+(defstate active (crimson-blue-guard)
+  :virtual #t
+  :event enemy-event-handler
+  :enter (-> (method-of-type crimson-guard active) enter)
+  :exit (-> (method-of-type crimson-guard active) exit)
+  :trans (behavior ()
+    (if (and (time-elapsed? (-> self state-time) (seconds 0.5))
+             (not (logtest? (-> self nav state flags) (nav-state-flag in-mesh)))
+             (< (-> self root trans y) 4096.0)
+             )
+        (go-virtual in-ditch)
+        )
+    (if (logtest? (-> self draw status) (draw-control-status on-screen))
+        (speech-control-method-12 *speech-control* self (speech-type speech-type-1))
+        )
+    ;; Blue Crimson Guard mod: per-frame active-state scan (City Insurrection: hunt red guards in
+    ;; the war zone). Throttled to ~2 Hz; no-op by default.
+    (when (time-elapsed? (-> self last-danger-time) (seconds 0.5))
+      (set-time! (-> self last-danger-time))
+      (*mod-city-guard-active-trans-hook* self)
+      )
+    )
+  :code (-> (method-of-type citizen active) code)
+  :post (behavior ()
+    (cond
+      ((> (-> self squad-index) 0)
+       ;; Follower formation post logic
+       (let ((leader-proc (the-as crimson-blue-guard (handle->process (-> self squad-leader)))))
+         (cond
+           ((and leader-proc
+                 (not (focus-test? leader-proc dead))
+                 (not (focus-test? leader-proc inactive))
+                 (-> self nav)
+                 (-> self nav state)
+                 )
+            (let ((targ (new 'stack-no-clear 'vector))
+                  (offset (new 'stack-no-clear 'vector)))
+              (vector-orient-by-quat! offset (-> self squad-offset) (-> leader-proc root quat))
+              (vector+! targ (-> leader-proc root trans) offset)
+              (let ((nav-st (-> self nav state)))
+                (logclear! (-> nav-st flags) (nav-state-flag directional-mode))
+                (logior! (-> nav-st flags) (nav-state-flag target-poly-dirty))
+                (set! (-> nav-st target-post quad) (-> targ quad))
+                )
+              (let ((dist (vector-vector-xz-distance (-> self root trans) targ))
+                    (base-speed (* (-> self speed-scale) (-> self speed-walk))))
+                (cond
+                  ((> dist 20480.0)
+                   (set! (-> self nav target-speed) (* base-speed 1.5)))
+                  ((> dist 8192.0)
+                   (set! (-> self nav target-speed) (* base-speed 1.25)))
+                  ((< dist 2048.0)
+                   (set! (-> self nav target-speed) (* base-speed 0.85)))
+                  (else
+                   (set! (-> self nav target-speed) base-speed))
+                  )
+                )
+              )
+            )
+           (else
+            ;; Leader dead or missing: promote follower 1
+            (when (= (-> self squad-index) 1)
+              (set! (-> self squad-index) 0)
+              (set! (-> self squad-leader) (process->handle self))
+              (vector-reset! (-> self squad-offset))
+              (dotimes (i (-> self squad-count))
+                (let ((mh (-> self squad-members i)))
+                  (when (and mh (!= mh (process->handle self)) (handle->process mh))
+                    (send-event (handle->process mh) 'squad-new-leader (process->handle self))
+                    )
+                  )
+                )
+              )
+            ;; Fallback to standard citizen path navigation
+            (when (and (nonzero? (-> self controller branch)) (-> self nav) (-> self nav state))
+              (if (or (< (vector-vector-xz-distance-squared (-> self root trans) (-> self controller turn-exit-point))
+                         (square 16384.0)
+                         )
+                      (logtest? (-> self nav state flags) (nav-state-flag at-target))
+                      )
+                  (vehicle-controller-method-14 (-> self controller) (the-as vehicle self))
+                  )
+              (let ((a0-5 (-> self nav state))
+                    (v1-11 (-> self controller turn-exit-point))
+                    )
+                (logclear! (-> a0-5 flags) (nav-state-flag directional-mode))
+                (logior! (-> a0-5 flags) (nav-state-flag target-poly-dirty))
+                (set! (-> a0-5 target-post quad) (-> v1-11 quad))
+                )
+              )
+            )
+           )
+         )
+       (nav-enemy-method-176 self)
+       )
+      (else
+       ;; Leader runs standard citizen post logic
+       (when (and (nonzero? (-> self controller branch)) (-> self nav) (-> self nav state))
+         (if (or (< (vector-vector-xz-distance-squared (-> self root trans) (-> self controller turn-exit-point))
+                    (square 16384.0)
+                    )
+                 (logtest? (-> self nav state flags) (nav-state-flag at-target))
+                 )
+             (vehicle-controller-method-14 (-> self controller) (the-as vehicle self))
+             )
+         (let ((a0-5 (-> self nav state))
+               (v1-11 (-> self controller turn-exit-point))
+               )
+           (logclear! (-> a0-5 flags) (nav-state-flag directional-mode))
+           (logior! (-> a0-5 flags) (nav-state-flag target-poly-dirty))
+           (set! (-> a0-5 target-post quad) (-> v1-11 quad))
+           )
+         )
+       (nav-enemy-method-176 self)
+       )
+      )
+    )
+  )
+
+(defmethod crimson-guard-method-220 ((this crimson-blue-guard))
+  "Updates target awareness, line-of-sight, and assigns tactical flanking move-positions."
+  ((method-of-type crimson-guard crimson-guard-method-220) this)
+  (let ((focus-proc (handle->process (-> this focus handle))))
+    (when (and focus-proc (not (focus-test? (the-as process-focusable focus-proc) disable dead inactive)))
+      ;; Update LOS immediately so the guard reacts promptly
+      (if (crimson-guard-method-215 this)
+          (logior! (-> this flags) (citizen-flag target-in-sight))
+          (logclear! (-> this flags) (citizen-flag target-in-sight))
+          )
+      (cond
+        ((or (= (-> this guard-type) 1) (= (-> this guard-type) 2))
+         ;; Ranged weapon guards (rifle: ~6.5m, grenade launcher: ~9m): maintain tactical distance in an arc
+         (let ((dist (if (= (-> this guard-type) 2) 36864.0 26624.0))
+               (angle (+ (vector-y-angle (-> this target-self)) (* 182.04445 45.0 (the float (-> this squad-index))))))
+           (set-vector! (-> this move-position)
+                        (+ (-> this target-pos x) (* dist (sin angle)))
+                        (-> this target-pos y)
+                        (+ (-> this target-pos z) (* dist (cos angle)))
+                        1.0
+                        )
+           )
+         )
+        (else
+         ;; Taser guard (guard-type 0): charge target directly
+         (set! (-> this move-position quad) (-> this target-pos quad))
+         )
+        )
+      )
+    )
+  (none)
+  )
+
+(defstate hostile (crimson-blue-guard)
+  :virtual #t
+  :event enemy-event-handler
+  :enter (-> (method-of-type crimson-guard hostile) enter)
+  :exit (-> (method-of-type crimson-guard hostile) exit)
+  :trans (behavior ()
+    (crimson-guard-method-220 self)
+    (when (and (not (logtest? (-> self draw status) (draw-control-status on-screen)))
+               (= (-> self controller traffic sync-mask-16) (ash 1 (logand (-> self traffic-id) 15)))
+               (not (logtest? (-> self flags) (citizen-flag sticky-weapon)))
+               )
+      (let ((a1-4 (get-traffic-guard-change-to-type (-> self controller traffic) (the-as int (-> self guard-type)))))
+        (if (!= a1-4 (-> self guard-type))
+            (crimson-guard-method-225 self a1-4 #f)
+            )
+        )
+      )
+    (let* ((s5-0 (-> self traffic-target-status))
+           (gp-0 (as-type (handle->process (-> s5-0 handle)) process-focusable))
+           )
+      (if (or (focus-test? gp-0 inactive) (focus-test? gp-0 disable))
+          (set! gp-0 (the-as process-focusable #f))
+          )
+      (cond
+        ((not gp-0)
+         (go-virtual active)
+         )
+        (else
+          (let ((target-alive (and gp-0 (not (focus-test? gp-0 dead inactive disable))))
+                (has-los (or (logtest? (-> self flags) (citizen-flag target-in-sight))
+                             (crimson-guard-method-215 self)))
+                )
+            (if (not target-alive)
+                (go-virtual active)
+                )
+            (when has-los
+              (set-time! (-> self last-time-see-target))
+              (logior! (-> self flags) (citizen-flag target-in-sight))
+              )
+            ;; If target lost for 5 seconds, search
+            (when (and (not has-los)
+                       (time-elapsed? (-> self last-time-see-target) (seconds 5))
+                       (not (logtest? (-> s5-0 flags) (traffic-target-flag visible-recently)))
+                       )
+              (logclear! (-> self flags) (citizen-flag persistent))
+              (citizen-method-195 self (vector-z-quaternion! (new 'stack-no-clear 'vector) (-> self root quat)))
+              (go-virtual search)
+              )
+            (speech-control-method-15 *speech-control* self)
+            (cond
+              ((focus-test? gp-0 arrestable)
+               (if (and (< (-> self target-self-xz-dist) 28672.0)
+                        (< (fabs (-> self target-y-angle)) 7281.778)
+                        (>= 8192.0 (fabs (- (-> (get-trans gp-0 1) y) (-> self root trans y))))
+                        )
+                   (go-virtual arrest)
+                   )
+               )
+              (else
+                (let ((v1-78 (-> self guard-type)))
+                  (cond
+                    ;; Ranged Guards: Rifle (guard-type 1) & Grenade Launcher (guard-type 2)
+                    ((or (= v1-78 1) (= v1-78 2))
+                     ;; Only rifle butt if Jak gets into point-blank (< 2.5m = 10240.0) outside insurrection
+                     (if (and (not *mod-city-insurrection?*)
+                              (< (-> self target-self-xz-dist) 10240.0)
+                              (< (fabs (-> self target-y-angle)) 7281.778)
+                              target-alive
+                              has-los
+                              )
+                         (go-virtual close-attack)
+                         )
+                     ;; Ranged attack: shoot weapon anywhere up to 50m (204800.0)
+                     (when (and (or (< (-> self target-self-xz-dist) 204800.0) *mod-city-insurrection?*)
+                                (or (>= (-> self target-self-xz-dist) 10240.0) *mod-city-insurrection?*)
+                                (< (-> self target-self-xz-dist) 204800.0)
+                                has-los
+                                ;; Re-arm interval. Matches the red guards' war-zone cadence in
+                                ;; guard.gc (0.4-1.0s). It was a flat (seconds 0.2): five volleys
+                                ;; a second per guard, and the same value for every guard, so a
+                                ;; whole firing line re-armed on the same frame.
+                                (time-elapsed? (-> self state-time)
+                                               (the int (* 300.0 (rnd-float-range self 0.4 1.0))))
+                                )
+                       (go-virtual gun-shoot)
+                       )
+                     )
+                    ;; Taser Guard (guard-type 0) - Yellow Guard behavior
+                    ((zero? v1-78)
+                     ;; Charges Jak and enters attack within 7m (28672.0)
+                     (if (and (< (-> self target-self-xz-dist) 28672.0)
+                              target-alive
+                              )
+                         (go-virtual attack)
+                         )
+                     )
+                    )
+                  )
+                )
+              )
+            )
+          )
+        )
+      )
+    )
+  :code (-> (method-of-type crimson-guard hostile) code)
+  :post (behavior ()
+    (let ((v1-5 (new 'stack-no-clear 'vector)))
+      (cond
+        ((or (= (-> self guard-type) 1) (= (-> self guard-type) 2))
+         ;; Ranged guards: navigate towards flanking move-position
+         (set! (-> v1-5 quad) (-> self move-position quad))
+         )
+        (else
+         ;; Taser guard: rushes directly towards Jak
+         (if (< 32768.0 (-> self target-self-xz-dist))
+             (set! (-> v1-5 quad) (-> self move-position quad))
+             (set! (-> v1-5 quad) (-> self traffic-target-status position quad))
+             )
+         )
+        )
+      (when (and (-> self nav) (-> self nav state))
+        (let ((nav-st (-> self nav state)))
+          (logclear! (-> nav-st flags) (nav-state-flag directional-mode))
+          (logior! (-> nav-st flags) (nav-state-flag target-poly-dirty))
+          (set! (-> nav-st target-post quad) (-> v1-5 quad))
+          )
+        )
+      )
+    (nav-enemy-method-176 self)
+    )
+  )
+
+(defstate close-attack (crimson-blue-guard)
+  :virtual #t
+  :event enemy-event-handler
+  :enter (behavior ()
+    (when *mod-city-insurrection?*
+      (go-virtual gun-shoot)
+      )
+    ((-> (method-of-type crimson-guard close-attack) enter))
+    )
+  :exit (-> (method-of-type crimson-guard close-attack) exit)
+  :trans (-> (method-of-type crimson-guard close-attack) trans)
+  :code (behavior ()
+    (ja-channel-push! 1 (seconds 0.15))
+    (let ((gp-0 #f))
+      (ja-no-eval :group! crimson-guard-rifle-butt-ja :num! (seek!) :frame-num 0.0)
+      (until (ja-done? 0)
+        (when (not gp-0)
+          (seek-toward-heading-vec! (-> self root) (-> self target-self-xz) 65536.0 (seconds 0.02))
+          )
+        (when (and (< 7.0 (ja-frame-num 0)) (not gp-0))
+          (let ((v1-22 (-> (the-as collide-shape-prim-group (-> self root root-prim)) child 3)))
+            (logior! (-> v1-22 prim-core action) (collide-action deadly))
+            )
+          (set! gp-0 #t)
+          )
+        (suspend)
+        (ja :num! (seek!))
+        )
+      )
+    ;; Roll away after melee strike to create distance and prevent infinite butt loop
+    (crimson-guard-method-226 self)
+    )
+  :post (-> (method-of-type crimson-guard close-attack) post)
+  )
+
+(defstate gun-shoot (crimson-blue-guard)
+  :virtual #t
+  :event enemy-event-handler
+  :enter (-> (method-of-type crimson-guard gun-shoot) enter)
+  :exit (-> (method-of-type crimson-guard gun-shoot) exit)
+  :trans (behavior ()
+    (crimson-guard-method-220 self)
+    (let ((gp-0 (handle->process (-> self focus handle))))
+      (when gp-0
+        (when (not *mod-city-insurrection?*)
+          (if (and (< (-> self target-self-xz-dist) 10240.0)
+                   (< (fabs (-> self target-y-angle)) 7281.778)
+                   (not (logtest? (-> (the-as process-focusable gp-0) focus-status) (focus-status disable dead ignore grabbed)))
+                   )
+              (go-virtual close-attack)
+              )
+          )
+        )
+      )
+    )
+  :code (behavior ()
+    (local-vars (v1-35 object))
+    (speech-control-method-12 *speech-control* self (speech-type speech-type-9))
+    (ja-channel-push! 1 (seconds 0.2))
+    (let ((f30-0 (rnd-float-range self 0.9 1.1)))
+      (ja-no-eval :group! (-> self draw art-group data (-> self anim-shoot 0 anim-index))
+                  :num! (seek! max f30-0)
+                  :frame-num 0.0
+                  )
+      (until (ja-done? 0)
+        (seek-toward-heading-vec! (-> self root) (-> self target-self-xz) 65536.0 (seconds 0.02))
+        (suspend)
+        (ja :num! (seek! max f30-0))
+        )
+      )
+    (label cfg-3)
+    (seek-toward-heading-vec! (-> self root) (-> self target-self-xz) 65536.0 (seconds 0.02))
+    (when (or (crimson-guard-method-216 self) (crimson-guard-method-215 self))
+      (set! v1-35 #t)
+      (goto cfg-10)
+      )
+    (when (time-elapsed? (-> self state-time) (seconds 0.3))
+      (set! v1-35 (crimson-guard-method-215 self))
+      (goto cfg-10)
+      )
+    (suspend)
+    (b! (not #f) cfg-3 :delay (set! v1-35 #f))
+    (label cfg-10)
+    (when v1-35
+      (set-time! (-> self state-time))
+      ;; Single shot for grenade launcher (guard-type 2), 3-burst for rifle (guard-type 1)
+      (let ((gp-0 (if (= (-> self guard-type) 2) 0 2)))
+        (until #f
+          (ja-channel-push! 1 (seconds 0.1))
+          (ja-no-eval :group! (-> self draw art-group data (-> self anim-shoot 1 anim-index)) :num! min)
+          (set! (-> self already-shot) #t)
+          (lerp-scale 1.0 0.2 (-> self target-self-dist) 20480.0 122880.0)
+          (let ((f0-8 1.0))
+            (cond
+              ((logtest? (-> self draw status) (draw-control-status on-screen))
+               (let ((v1-58 (handle->process (-> self focus handle))))
+                 (when v1-58
+                   (if (or (< (-> self target-vel) 40.96)
+                           (and (focus-test? (the-as process-focusable v1-58) pilot) (< (-> self target-pos y) 49152.0))
+                           )
+                       (set! (-> self miss-amount) (- (-> self miss-amount) (* 12288.0 f0-8)))
+                       (set! (-> self miss-amount) (- (-> self miss-amount) (* 4096.0 f0-8)))
+                       )
+                   )
+                 )
+               )
+              (else
+                (set! (-> self miss-amount) (- (-> self miss-amount) (* 3276.8 f0-8)))
+                )
+              )
+            )
+          (if (< (-> self miss-amount) 0.0)
+              (set! (-> self miss-amount) 0.0)
+              )
+          (crimson-guard-method-214 self)
+          (until (ja-done? 0)
+            (ja :num! (seek!))
+            (suspend)
+            )
+          (+! gp-0 -1)
+          (if (< gp-0 0)
+              (goto cfg-40)
+              )
+          )
+        )
+      #f
+      )
+    (label cfg-40)
+    (let ((f30-1 (rnd-float-range self 0.9 1.1)))
+      (ja-channel-push! 1 (seconds 0.2))
+      (ja-no-eval :group! (-> self draw art-group data (-> self anim-shoot 2 anim-index))
+                  :num! (seek! max f30-1)
+                  :frame-num 0.0
+                  )
+      (until (ja-done? 0)
+        (seek-toward-heading-vec! (-> self root) (-> self target-self-xz) 65536.0 (seconds 0.02))
+        (suspend)
+        (ja :num! (seek! max f30-1))
+        )
+      )
+    ;; Combat roll (roll-left or roll-right) which loops back to gun-shoot
+    (crimson-guard-method-226 self)
+    )
+  :post (behavior ()
+    (citizen-method-200 self)
+    (nav-enemy-method-176 self)
+    )
+  )
+
+(defun crimson-blue-guard-attack-guards ((this crimson-blue-guard))
+  "Manually trigger this guard's normal combat behavior against the nearest red crimson-guard
+   within ~60m (war-zone street sightline; was 40m), deliberately excluding crimson-blue-guard itself."
+  (let ((target-proc (find-nearest-enemy-guard this #f (meters 60))))
+    (when target-proc
+      (set! (-> this traffic-target-status handle) (process->handle target-proc))
+      (try-update-focus (-> this focus) target-proc this)
+      (crimson-blue-guard-alert-squad this target-proc)
+      (if (and (not (and (-> this next-state) (= (-> this next-state name) 'jump)))
+               (not (and (-> this next-state) (= (-> this next-state name) 'exit-transport)))
+               )
+          (go-hostile this)
+          )
+      )
+    )
+  (none)
+  )

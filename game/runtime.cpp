@@ -21,6 +21,7 @@
 #include <Windows.h>
 #endif
 
+#include <cstdarg>
 #include <chrono>
 #include <cstring>
 #include <thread>
@@ -419,7 +420,96 @@ void null_runner(SystemThreadInterface& iface) {
  * Main function to launch the runtime.
  * GOAL kernel arguments are currently ignored.
  */
+#ifdef _WIN32
+/*!
+ * MOD haven-city-rebellion: report a native crash before the process dies. Prints the exception,
+ * the faulting address, the registers and the GOAL code return addresses found on the stack, each
+ * also as an offset in GOAL memory: the "link finish: <object> (main @ 0x... size 0x...)" lines of
+ * the log map an offset back to its object file. No effect until the game crashes.
+ */
+static void crash_report_write(const char* fmt, ...) {
+  // no C runtime locks: the crash may have happened while another thread held stdout's
+  char buf[512];
+  va_list args;
+  va_start(args, fmt);
+  int n = vsnprintf(buf, sizeof(buf), fmt, args);
+  va_end(args);
+  if (n <= 0) {
+    return;
+  }
+  n = n < (int)sizeof(buf) ? n : (int)sizeof(buf) - 1;
+  DWORD written = 0;
+  WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), buf, (DWORD)n, &written, nullptr);
+}
+
+static LONG WINAPI crash_report_filter(EXCEPTION_POINTERS* info) {
+  // a vectored handler sees every exception first: report only the fatal kinds, once
+  static bool reported = false;
+  switch (info->ExceptionRecord->ExceptionCode) {
+    case EXCEPTION_ACCESS_VIOLATION:
+    case EXCEPTION_ILLEGAL_INSTRUCTION:
+    case EXCEPTION_PRIV_INSTRUCTION:
+    case EXCEPTION_INT_DIVIDE_BY_ZERO:
+    case EXCEPTION_STACK_OVERFLOW:
+      break;
+    default:
+      return EXCEPTION_CONTINUE_SEARCH;
+  }
+  if (reported) {
+    return EXCEPTION_CONTINUE_SEARCH;
+  }
+  reported = true;
+  const auto* ctx = info->ContextRecord;
+  const u64 mem = (u64)g_ee_main_mem;
+  const u64 exec = (u64)g_ee_main_mem_exec;
+  auto goal_offset = [&](u64 a) -> s64 {
+    if (mem && a >= mem && a < mem + EE_MAIN_MEM_SIZE) {
+      return (s64)(a - mem);
+    }
+    if (exec && a >= exec && a < exec + EE_MAIN_MEM_SIZE) {
+      return (s64)(a - exec);
+    }
+    return -1;
+  };
+  crash_report_write("CRASH exception 0x%08lx at 0x%llx (GOAL offset 0x%llx)\n",
+         info->ExceptionRecord->ExceptionCode, (unsigned long long)ctx->Rip,
+         (long long)goal_offset(ctx->Rip));
+  if (info->ExceptionRecord->NumberParameters >= 2) {
+    crash_report_write("CRASH access %llu address 0x%llx\n",
+           (unsigned long long)info->ExceptionRecord->ExceptionInformation[0],
+           (unsigned long long)info->ExceptionRecord->ExceptionInformation[1]);
+  }
+  const u64 regs[16] = {ctx->Rax, ctx->Rcx, ctx->Rdx, ctx->Rbx, ctx->Rsp, ctx->Rbp,
+                        ctx->Rsi, ctx->Rdi, ctx->R8,  ctx->R9,  ctx->R10, ctx->R11,
+                        ctx->R12, ctx->R13, ctx->R14, ctx->R15};
+  const char* names[16] = {"rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi",
+                           "r8",  "r9",  "r10", "r11", "r12", "r13", "r14", "r15"};
+  for (int i = 0; i < 16; i++) {
+    crash_report_write("CRASH %s 0x%llx (GOAL 0x%llx)\n", names[i], (unsigned long long)regs[i],
+           (long long)goal_offset(regs[i]));
+  }
+  // return addresses into GOAL code on the native stack
+  const u64* sp = (const u64*)ctx->Rsp;
+  int found = 0;
+  for (int i = 0; i < 2048 && found < 24; i++) {
+    MEMORY_BASIC_INFORMATION mbi;
+    if (VirtualQuery(sp + i, &mbi, sizeof(mbi)) == 0 || mbi.State != MEM_COMMIT) {
+      break;
+    }
+    s64 off = goal_offset(sp[i]);
+    if (off > 0) {
+      crash_report_write("CRASH stack[%d] GOAL 0x%llx\n", i, (long long)off);
+      found++;
+    }
+  }
+  return EXCEPTION_CONTINUE_SEARCH;
+}
+#endif
+
 RuntimeExitStatus exec_runtime(GameLaunchOptions game_options, int argc, const char** argv) {
+#ifdef _WIN32
+  AddVectoredExceptionHandler(1, crash_report_filter);  // MOD haven-city-rebellion: see above
+#endif
   prof().root_event();
   g_argc = argc;
   g_argv = argv;

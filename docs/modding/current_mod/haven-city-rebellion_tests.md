@@ -1,0 +1,31 @@
+# Haven City Rebellion: test notebook
+
+The in-game smoke tests of Haven City Rebellion: what each one checks and its last result. The
+scenarios live in [`haven-city-rebellion_smoke.gc`](haven-city-rebellion_smoke.gc), one numbered
+scenario per test; the `smoke-tests` skill explains how to run them. Every scenario warps Jak to
+the Industrial section (`ctyinda-start`, the default war zone) and waits 25 s for the city.
+
+## Run a test
+
+```bash
+task set-game-jak2
+python scripts/modding/smoke_test.py install jak2 docs/modding/current_mod/haven-city-rebellion_smoke.gc --scenario <n>
+task compile-check
+python scripts/modding/smoke_test.py run jak2 <test-id> --timeout 420
+python scripts/modding/smoke_test.py remove jak2
+```
+
+The GIFs are joined from the run's `smoke-rec-<clip>-<n>.png` frames (one every 3 game frames,
+50 ms each).
+
+## Tests
+
+| ID | Checks | Scenario | Boot | Pass when | Last result |
+|---|---|---|---|---|---|
+| T1 | Non-regression: with City Insurrection off (the default) the Industrial section is stock: no blue guard, and a red guard dies through the stock `death-default` effect (the generic renderer's `death-timer`) | 1 | debug | `SMOKE PASS` lines, `SMOKE death t1-red-death ... death-timer #t` | 2026-12-02 PASS: no blue guard, red guard 5 active of 10, death `dead #t death-start #t death-timer #t hidden #t pooled #t`, `smoke-t1-mod-off.png`, `t1-red-death.gif` |
+| T2 | Blue guards play the red guard's clips: the blue guard's draw art group is the red guard's (`crimson-guard-ag`), its current clip one of it, an effect-control with `ecf0`, its own blue mesh; filmed moving next to a red guard | 2 | debug | the five `SMOKE PASS` lines | 2026-12-02 PASS (60-guard war, blue 13 / red 26 active): five PASS lines, `smoke-t2-war.png`, `t2-blue-moves.gif`, `t2-red-moves.gif` |
+| T3 | Blue guards die like red guards: standing collapse (`'instant-death`) and knocked-down shot death of two blue and two red guards in the war; a blue death goes dead, `death-start`, mesh hidden, back to its pool, with no `death-timer` (the generic renderer's crash) | 3 | debug | `SMOKE death t3-blue-* ... death-start #t death-timer #f hidden #t`, `SMOKE PASS the game survived four guard deaths` | 2026-12-02 PASS: blue `dead #t death-start #t death-timer #f hidden #t`, red `death-timer #t`; `t3-blue-shot-death.gif`, `t3-red-death.gif`. Earlier runs the same day: one crash right after `Load music danger9` as the war started (see T4), one crash of the scenario's own `spawn-crimson-blue-guard-debug` ("citizen has no branch in active enter state"), no longer used |
+| T4 | The war's head count holds 4 minutes: pools 40 + 40 (the mod's), both factions still fighting at the end | 4 (5 with other sizes, `SMOKE_POOL6` / `SMOKE_POOL4`) | debug | `SMOKE PASS the war ran four minutes`, no `CRASH` line | 2026-12-02 PASS at 40 + 40: 40 fighting at once, `smoke-t4-war.png`, no crash. Before the war-scan fix (T6): 30 + 30 and 12 + 10 passed, 40 + 40 crashed twice within 40 s |
+| T5 | The guards' lines in 2 minutes of war: blue guards speak Jak 3's lines when the build has them (`BLUE_GUARD_JAK3_LINES`), Jak 2's otherwise, alternating with red guards | 6 | debug | with Jak 3: `SMOKE PASS blue guards spoke Jak 3 lines`, `every blue line is a Jak 3 line`; without: `blue guards spoke (Jak 2 lines)`, `no blue line is a Jak 3 line`; both: `red guards still spoke`, no `[FAKEISO] failed to find` | 2026-12-02 PASS both ways. Without Jak 3 (`mod_models --iso jak3=<missing>`: both voice files skipped, no `VAGDIRM`; run `v1-no-jak3`): 34 lines, blue 15 (kg398a, kg141, kg093a...), red 19, 23 switches. With Jak 3 (run `v5-with-jak3`): 31 lines, blue 14 all Jak 3 (grds137b, grds111a, grds133a...), red 17. Before the end-flag fix (runs `v2`, `v3`) a Jak 3 line never ended: 6 then 0 lines |
+| T6 | War starts: City Insurrection switched on and off 10 times in a row, 12 s of war each time | 7 | debug | `SMOKE PASS the game survived 10 war starts`, no `CRASH` line | 2026-12-02 PASS twice (60 guards, then 80): 10 of 10 starts. Before the war-scan fix: crashes at the 1st, 2nd, 1st and 7th start (`CRASH` reports: collide-hash under a guard's line-of-sight probe, an illegal instruction in `deactivate`) |
+| T7 | The blue guard model made from the disc (`models.jsonc`, no committed `.glb`): built from a fresh rip of `FRA.DGO` by `mod_models`, then T2 and T3 again | 2, 3 | debug | the model's joints, clips and primitives equal the former committed model's; T2's and T3's PASS lines | 2026-12-02 PASS: 38 joints, 40 clips (stock order), 37 primitives equal; only the six blue images differ (renamed `-crimson-blue-guard`, native 32/64 px instead of 128, means within 10 of the old blue); T2 five PASS lines and the blue guard drawn blue (run `m1-blue-model`); T3 blue deaths `death-start #t death-timer #f hidden #t`, PASS (run `m2-deaths`) |

@@ -7,6 +7,7 @@
 
 #include "game/common/dgo_rpc_types.h"
 #include "game/overlord/common/dma.h"
+#include "game/overlord/common/fake_iso.h"
 #include "game/overlord/common/iso.h"
 #include "game/overlord/common/srpc.h"
 #include "game/overlord/jak2/iso_api.h"
@@ -51,6 +52,7 @@ CmdDgo sLoadDgo;  // renamed from scmd to sLoadDGO in Jak 2
 static RPC_Dgo_Cmd sRPCBuff[1];
 constexpr int kRpcBuffSize = sizeof(RPC_Dgo_Cmd);
 VagDir gVagDir;
+VagDir gVagDirMod;  // MOD haven-city-rebellion: see iso.h
 
 /// The main buffer used for reading data and doing blzo decompression.
 LargeBuffer* SpLargeBuffer = nullptr;
@@ -69,6 +71,7 @@ void iso_init_globals() {
   ext_resume = 0;
   memset(&sLoadDgo, 0, sizeof(sLoadDgo));
   memset(&gVagDir, 0, sizeof(gVagDir));
+  memset(&gVagDirMod, 0, sizeof(gVagDirMod));
   memset(sRPCBuff, 0, sizeof(RPC_Dgo_Cmd));
   SpLargeBuffer = nullptr;
 }
@@ -175,6 +178,15 @@ u32 InitISOFS() {
   FileRecord* vagdir_file = FindISOFile("VAGDIR.AYB");
   if (vagdir_file) {
     LoadISOFileToIOP(vagdir_file, (u8*)&gVagDir, sizeof(gVagDir));
+    // MOD haven-city-rebellion: a mod's own voice lines, when it built them (see iso.h). Looked up
+    // only when the file is there: FindISOFile logs every name it doesn't find.
+    FileRecord* vagdir_mod_file = FS_Exists("VAGDIRM.AYB") ? FindISOFile("VAGDIRM.AYB") : nullptr;
+    if (vagdir_mod_file) {
+      LoadISOFileToIOP(vagdir_mod_file, (u8*)&gVagDirMod, sizeof(gVagDirMod));
+      if (gVagDirMod.count > VAG_COUNT) {
+        gVagDirMod.count = VAG_COUNT;
+      }
+    }
   } else {
     printf("IOP: ======================================================================\n");
     printf("IOP : iso InitISOFS : cannot load VAG directory\n");
@@ -1206,7 +1218,23 @@ VagDirEntry* FindVAGFile(const char* name) {
     }
     entry++;
   }
+  // MOD haven-city-rebellion: then the mod's own lines (empty without VAGDIRM.AYB)
+  entry = gVagDirMod.vag;
+  for (u32 idx = 0; idx < gVagDirMod.count; idx++) {
+    if (memcmp(entry->name, name, 8) == 0) {
+      return entry;
+    }
+    entry++;
+  }
   return nullptr;
+}
+
+/*!
+ * MOD haven-city-rebellion: is this entry one of the mod's own lines (gVagDirMod)? Its data is in
+ * VAGWADM.<language>, not VAGWAD.<language>.
+ */
+bool IsModVagEntry(const VagDirEntry* entry) {
+  return entry && entry >= gVagDirMod.vag && entry < gVagDirMod.vag + VAG_COUNT;
 }
 
 }  // namespace jak2
