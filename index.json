@@ -1,0 +1,106 @@
+{
+  "schemaVersion": "1.0.0",
+  "sourceName": "Haven City Rebellion Source",
+  "lastUpdated": "2026-12-10T22:52:18Z",
+  "mods": {
+    "haven-city-rebellion": {
+      "displayName": "Haven City Rising Resistance",
+      "description": "A blue guard faction in Jak 2's Haven City, in three modes that were mods of their own: Blue Krimzon Guard, Peaceful Haven City and Haven City Rebellion.",
+      "authors": [
+        "whozghiar"
+      ],
+      "tags": [
+        "gameplay",
+        "custom-engine"
+      ],
+      "supportedGames": [
+        "jak2"
+      ],
+      "websiteUrl": "https://github.com/whozghiar/jak2-mod-haven-city-rebellion",
+      "versions": [
+        {
+          "version": "1.1.1",
+          "publishedDate": "2026-12-10T22:52:18Z",
+          "supportedGames": [
+            "jak2"
+          ],
+          "assets": {
+            "windows": "https://github.com/whozghiar/jak2-mod-haven-city-rebellion/releases/download/haven-city-rebellion-v1.1.1/windows-haven-city-rebellion-v1.1.1.zip",
+            "linux": "https://github.com/whozghiar/jak2-mod-haven-city-rebellion/releases/download/haven-city-rebellion-v1.1.1/linux-haven-city-rebellion-v1.1.1.zip"
+          },
+          "checksums": {
+            "windows": "6659cf8217703de84c3779ae98e3628b1bf607dbc70d0800632e78e19f9693cd",
+            "linux": "89319b90242a14fc44ef78f58b8929a8a5d67245f2a6a656731d345166fb8587"
+          }
+        },
+        {
+          "version": "1.1.0",
+          "publishedDate": "2026-12-02T15:23:38Z",
+          "supportedGames": [
+            "jak2"
+          ],
+          "assets": {
+            "windows": "https://github.com/whozghiar/jak2-mod-haven-city-rebellion/releases/download/haven-city-rebellion-v1.1.0/windows-haven-city-rebellion-v1.1.0.zip",
+            "linux": "https://github.com/whozghiar/jak2-mod-haven-city-rebellion/releases/download/haven-city-rebellion-v1.1.0/linux-haven-city-rebellion-v1.1.0.zip"
+          },
+          "checksums": {
+            "windows": "f580bebbe63433b07e7425cf366171aa321769322f499d78845aedf14c30b9a7",
+            "linux": "99ec514a9b50da7a777d8a67200c1de1e938852abb43f0e350a379913dd2c6ee"
+          }
+        },
+        {
+          "version": "1.0.0",
+          "publishedDate": "2026-10-02T22:50:45Z",
+          "supportedGames": [
+            "jak2"
+          ],
+          "assets": {
+            "windows": "https://github.com/whozghiar/jak2-mod-haven-city-rebellion/releases/download/haven-city-rebellion-v1.0.0/windows-haven-city-rebellion-v1.0.0.zip",
+            "linux": "https://github.com/whozghiar/jak2-mod-haven-city-rebellion/releases/download/haven-city-rebellion-v1.0.0/linux-haven-city-rebellion-v1.0.0.zip"
+          },
+          "checksums": {
+            "windows": "041bd75e3482d7e4785f0d97b5634c89d6904bc383d7fb4561a90ff1000b5cd1",
+            "linux": "08b119c3b2c6bfe6181b6ab9b45716244dd6c0e76c2b7c4eed08e07016d6a2e6"
+          }
+        }
+      ],
+      "coverArtUrl": "https://raw.githubusercontent.com/whozghiar/jak2-mod-haven-city-rebellion/main/docs/img/mod/mod_cover_youtube.png",
+      "thumbnailArtUrl": "https://raw.githubusercontent.com/whozghiar/jak2-mod-haven-city-rebellion/main/docs/img/mod/mod_cover_opengoal.png"
+    }
+  },
+  "texturePacks": {
+    "blue-kg-vehicles-textures": {
+      "displayName": "Blue KG-Vehicles",
+      "description": "This texture pack re-skins Krimzon Guard vehicles to match the Freedom League / Freedom Fighters faction aesthetics. It is designed to work seamlessly alongside mods such as Blue Krimzon Guard and Haven City Peaceful, giving your vehicles a cohesive look for an overhauled city experience.",
+      "authors": [
+        "whozghiar"
+      ],
+      "tags": [
+        "jak2",
+        "retexture",
+        "hd",
+        "haven-city-rebellion"
+      ],
+      "supportedGames": [
+        "jak2"
+      ],
+      "websiteUrl": "https://github.com/whozghiar/jak2-mod-haven-city-rebellion/tree/main",
+      "coverArtUrl": "https://raw.githubusercontent.com/whozghiar/jak2-mod-haven-city-rebellion/main/docs/img/mod/mod_cover_opengoal.png",
+      "thumbnailArtUrl": "https://raw.githubusercontent.com/whozghiar/jak2-mod-haven-city-rebellion/main/docs/img/mod/mod_cover_opengoal.png",
+      "versions": [
+        {
+          "version": "1.0.0",
+          "publishedDate": "2026-12-10T22:52:18Z",
+          "supportedGames": [
+            "jak2"
+          ],
+          "assets": {
+            "windows": "https://github.com/whozghiar/jak2-mod-haven-city-rebellion/releases/download/haven-city-rebellion-v1.1.1/blue-kg-vehicles-textures-v1.0.0.zip",
+            "linux": "https://github.com/whozghiar/jak2-mod-haven-city-rebellion/releases/download/haven-city-rebellion-v1.1.1/blue-kg-vehicles-textures-v1.0.0.zip",
+            "jak2": "https://github.com/whozghiar/jak2-mod-haven-city-rebellion/releases/download/haven-city-rebellion-v1.1.1/blue-kg-vehicles-textures-v1.0.0.zip"
+          }
+        }
+      ]
+    }
+  }
+}

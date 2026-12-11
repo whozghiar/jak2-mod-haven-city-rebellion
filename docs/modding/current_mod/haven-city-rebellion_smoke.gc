@@ -2,9 +2,9 @@
 (in-package goal)
 
 ;; SMOKE TEST SCENARIOS of Haven City: Rising Resistance (Jak 2). One numbered scenario per test of the
-;; test notebook (docs/modding/current_mod/haven-city-rising-resistance_tests.md). Never list it in
+;; test notebook (docs/modding/current_mod/haven-city-rebellion_tests.md). Never list it in
 ;; game.gd yourself:
-;;   python scripts/modding/smoke_test.py install jak2 docs/modding/current_mod/haven-city-rising-resistance_smoke.gc --scenario <n>
+;;   python scripts/modding/smoke_test.py install jak2 docs/modding/current_mod/haven-city-rebellion_smoke.gc --scenario <n>
 ;;   task compile-check
 ;;   python scripts/modding/smoke_test.py run jak2 <test name>     (only with the user's go-ahead)
 ;;   python scripts/modding/smoke_test.py remove jak2

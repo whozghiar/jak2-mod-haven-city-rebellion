@@ -1,7 +1,7 @@
 # Haven City: Rising Resistance: test notebook
 
 The in-game smoke tests of Haven City: Rising Resistance: what each one checks and its last result.
-The scenarios live in [`haven-city-rising-resistance_smoke.gc`](haven-city-rising-resistance_smoke.gc),
+The scenarios live in [`haven-city-rebellion_smoke.gc`](haven-city-rebellion_smoke.gc),
 one numbered scenario per test; the `smoke-tests` skill explains how to run them. Every scenario
 warps Jak to the Industrial section (`ctyinda-start`, Rebellion's default war zone) and waits 25 s
 for the city; no save is loaded at boot.
@@ -15,7 +15,7 @@ the standalone mod's own toggle runs there, to compare.
 
 ```bash
 task set-game-jak2
-python scripts/modding/smoke_test.py install jak2 docs/modding/current_mod/haven-city-rising-resistance_smoke.gc --scenario <n>
+python scripts/modding/smoke_test.py install jak2 docs/modding/current_mod/haven-city-rebellion_smoke.gc --scenario <n>
 task compile-check
 python scripts/modding/smoke_test.py run jak2 <test-id> --timeout 420
 python scripts/modding/smoke_test.py remove jak2

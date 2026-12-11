@@ -1,18 +1,19 @@
-# Jak 2 — Haven City: Rising Resistance (`haven-city-rising-resistance`)
+# Jak 2 — Haven City: Rising Resistance (`haven-city-rebellion`)
 
 The developer guide of Haven City: Rising Resistance: how its blue guard is built, its three city
 modes and their Mods menu page, the engine changes, and how to test them. The player's view is the
 root `README.md`.
 
-> - **Repository:** [`whozghiar/jak2-mod-haven-city-rising-resistance`](https://github.com/whozghiar/jak2-mod-haven-city-rising-resistance)
-> - **Merges:** Blue Krimzon Guard, Peaceful Haven City and Haven City Rebellion, three former mods
->   (`jak2-mod-blue-krimzon-guard`, `jak2-mod-peaceful-haven-city`, `jak2-mod-haven-city-rebellion`),
->   which stay available on their own
+> - **Repository:** [`whozghiar/jak2-mod-haven-city-rebellion`](https://github.com/whozghiar/jak2-mod-haven-city-rebellion)
+> - **Merges:** Blue Krimzon Guard, Peaceful Haven City and Haven City Rebellion, three former mods.
+>   The first two stay available on their own (`jak2-mod-blue-krimzon-guard`,
+>   `jak2-mod-peaceful-haven-city`); Haven City Rebellion's repository holds this mod, under its
+>   catalog key `haven-city-rebellion` (its releases up to v1.1.1 are the former mod)
 > - **Depends on:** the existing `build-actor` custom-actor pipeline
 >   (`goal_src/jak2/lib/project-lib.gp`, `goalc/build_actor/`)
 > - **Mod artifact (AGENTS.md rule 8):** [Haven City: Rising Resistance](https://claude.ai/artifact/RUkRbLFuDwK3iPQ6LQ3xW8),
 >   the features with GIFs from the smoke tests; update it with every change to the mod
-> - **Smoke tests:** [`haven-city-rising-resistance_tests.md`](haven-city-rising-resistance_tests.md)
+> - **Smoke tests:** [`haven-city-rebellion_tests.md`](haven-city-rebellion_tests.md)
 
 ---
 
@@ -393,7 +394,7 @@ custom art-group link path in `joint.gc`/`level.gc` is inert. The C++
    but the city-wide alert (top-right alarm indicator) should **not** trigger from this.
 9. **Death, collision, everything else:** kill a blue guard, get it hit by a vehicle, shocked
    (yellow hit), etc. It must look and behave like a red guard: same death clip, same purple cloud
-   (§3.4). The smoke tests T2 and T3 check it (`haven-city-rising-resistance_tests.md`).
+   (§3.4). The smoke tests T2 and T3 check it (`haven-city-rebellion_tests.md`).
 10. **Manual guard-vs-guard trigger:** `(define g (spawn-crimson-blue-guard-debug 0))` then
     `(crimson-blue-guard-attack-guards (the-as crimson-blue-guard g))` near a red guard — it should
     go hostile and fight. This combination has no native precedent (stock guards never fight each
