@@ -1,17 +1,24 @@
 ;;-*-Lisp-*-
 (in-package goal)
 
-;; SMOKE TEST SCENARIOS of Haven City Rebellion (Jak 2). One numbered scenario per test of the
-;; test notebook (docs/modding/current_mod/haven-city-rebellion_tests.md). Never list it in game.gd yourself:
-;;   python scripts/modding/smoke_test.py install jak2 docs/modding/current_mod/haven-city-rebellion_smoke.gc --scenario <n>
+;; SMOKE TEST SCENARIOS of Haven City: Rising Resistance (Jak 2). One numbered scenario per test of the
+;; test notebook (docs/modding/current_mod/haven-city-rising-resistance_tests.md). Never list it in
+;; game.gd yourself:
+;;   python scripts/modding/smoke_test.py install jak2 docs/modding/current_mod/haven-city-rising-resistance_smoke.gc --scenario <n>
 ;;   task compile-check
 ;;   python scripts/modding/smoke_test.py run jak2 <test name>     (only with the user's go-ahead)
 ;;   python scripts/modding/smoke_test.py remove jak2
 ;; The runner reads the lines this file prints with (format 0 ...): "SMOKE PASS ..." and
 ;; "SMOKE FAIL ..." are the results, "SMOKE DONE" ends the run.
 ;;
-;; This file is compiled last into GAME. The city's code (CWI: traffic, guards, City Insurrection)
-;; is another DGO: its functions and globals are declared below and exist once the city is loaded.
+;; The mod merges three former mods, each a city mode of its Mods menu page: Blue guards (Blue
+;; Krimzon Guard), Peaceful city (Peaceful Haven City) and Rebellion (Haven City Rebellion).
+;; Scenarios 1 to 7 test Rebellion, 10 Blue guards, 11 Peaceful city, 12 the three modes together,
+;; 13 the menu. Scenarios 10 and 11 name only what the standalone mod had too: a copy of this file
+;; with smoke-mode and *smoke-reskin-type* changed runs in the standalone mod, for a comparison.
+;;
+;; This file is compiled last into GAME. The city's code (CWI: traffic, guards, the modes) is
+;; another DGO: its functions and globals are declared below and exist once the city is loaded.
 
 (defconstant SMOKE_SCENARIO 1) ;; set by `smoke_test.py install --scenario`
 ;; scenario 5's pool sizes (a head count other than the mod's own)
@@ -25,6 +32,24 @@
 (define-extern city-get-current-zone (function symbol))
 (define-extern *mod-city-war-pool6-count* int)
 (define-extern *mod-city-war-pool4-count* int)
+(define-extern mod-rising-resistance-set-mode (function symbol none))
+
+;; The type of the Blue guards mode's guard. The standalone Blue Krimzon Guard mod named it
+;; crimson-blue-guard: its copy of this file sets that.
+(define *smoke-reskin-type* 'crimson-blue-guard-reskin)
+
+(defmacro smoke-mode (mode)
+  "Switch the mod's city mode as its Mods menu does: 'blue, 'peaceful, 'insurrection or #f (all
+off). A standalone mod's copy of this file calls that mod's own toggle here."
+  `(mod-rising-resistance-set-mode ,mode)
+  )
+
+(defun smoke-rebellion-toggle ()
+  "Switch Rebellion (City Insurrection) on when it is off and off when it is on, as its menu flag
+does."
+  (smoke-mode (if *mod-city-insurrection?* #f 'insurrection))
+  (none)
+  )
 
 ;; ----------------------------------------------------------------------------
 ;; Helpers
@@ -129,22 +154,22 @@ later: wait before changing the scene). The runner copies it to out/smoke/<test>
   (none)
   )
 
-;; smoke-guard's search state (a lambda captures no local variable)
-(define *smoke-guard-blue?* #f)
+;; smoke-guard-of's search state (a lambda captures no local variable)
+(define *smoke-guard-type* 'crimson-guard)
 (define *smoke-guard-best* (the-as process-drawable #f))
 (define *smoke-guard-best-d* 0.0)
 
-(defun smoke-guard ((blue? symbol) (max-dist float))
-  "The live guard of a faction (blue: crimson-blue-guard; red: crimson-guard) nearest Jak within
-max-dist, or #f. Told by type name: the city's types are not known to GAME's code."
-  (set! *smoke-guard-blue?* blue?)
+(defun smoke-guard-of ((type-name symbol) (max-dist float))
+  "The live guard of type type-name nearest Jak within max-dist, on his street, or #f. Told by type
+name: the city's types are not known to GAME's code."
+  (set! *smoke-guard-type* type-name)
   (set! *smoke-guard-best* #f)
   (set! *smoke-guard-best-d* max-dist)
   (when *target*
     (iterate-process-tree
       *active-pool*
       (lambda ((p process))
-        (when (and (= (-> p type symbol) (if *smoke-guard-blue?* 'crimson-blue-guard 'crimson-guard))
+        (when (and (= (-> p type symbol) *smoke-guard-type*)
                    (not (focus-test? (the-as process-focusable p) dead inactive))
                    )
           (let ((d (vector-vector-distance (-> (the-as process-drawable p) root trans) (target-pos 0))))
@@ -162,6 +187,120 @@ max-dist, or #f. Told by type name: the city's types are not known to GAME's cod
       )
     )
   *smoke-guard-best*
+  )
+
+(defun smoke-guard ((blue? symbol) (max-dist float))
+  "The live guard of a faction (blue: crimson-blue-guard; red: crimson-guard) nearest Jak within
+max-dist, on his street, or #f."
+  (smoke-guard-of (if blue? 'crimson-blue-guard 'crimson-guard) max-dist)
+  )
+
+(defmacro smoke-wait-for-guard (type-name secs)
+  "Wait up to secs seconds for a live guard of type type-name on Jak's street within 250 m: with a
+few guards in the city, none may walk there at first."
+  `(let ((t0 (current-time)))
+     (until (or (smoke-guard-of ,type-name (meters 250)) (time-elapsed? t0 (seconds ,secs)))
+       (smoke-rec-frame)
+       (smoke-keep-jak-alive)
+       (suspend)
+       )
+     )
+  )
+
+;; smoke-census's counts, kept out of its lambda (a lambda captures no local variable)
+(deftype smoke-census-counts (structure)
+  ((red           int32)
+   (blue          int32)
+   (reskin        int32)
+   (riders        int32)
+   (blue-riders   int32)
+   (grouped       int32)
+   (hunting-red   int32)
+   (hunting-blue  int32)
+   (n             int32)
+   (pos           vector  64 :inline)
+   )
+  )
+
+(define *smoke-census* (new 'static 'smoke-census-counts))
+
+(defun smoke-census ()
+  "Count the city's live guards on foot by type (crimson-guard: red; crimson-blue-guard: blue; the
+Blue guards mode's own type: reskin), the guard vehicles' pilots shown (riders) and those wearing
+the blue mesh (blue-riders), the blue guards with another blue guard within 6 m (grouped: Peaceful
+city's squads) and the red and blue guards whose focus is Jak (hunting-red, hunting-blue). Prints
+one SMOKE census line; the counts stay in *smoke-census*."
+  (let ((c *smoke-census*))
+    (set! (-> c red) 0)
+    (set! (-> c blue) 0)
+    (set! (-> c reskin) 0)
+    (set! (-> c riders) 0)
+    (set! (-> c blue-riders) 0)
+    (set! (-> c grouped) 0)
+    (set! (-> c hunting-red) 0)
+    (set! (-> c hunting-blue) 0)
+    (set! (-> c n) 0)
+    (iterate-process-tree
+      *active-pool*
+      (lambda ((p process))
+        (let ((c *smoke-census*)
+              (sym (-> p type symbol))
+              )
+          (cond
+            ((or (= sym *smoke-reskin-type*) (= sym 'crimson-blue-guard) (= sym 'crimson-guard))
+             (when (not (focus-test? (the-as process-focusable p) dead inactive))
+               (let ((on-jak? (= (handle->process (-> (the-as enemy p) focus handle)) *target*)))
+                 (cond
+                   ((= sym *smoke-reskin-type*)
+                    (+! (-> c reskin) 1)
+                    )
+                   ((= sym 'crimson-blue-guard)
+                    (+! (-> c blue) 1)
+                    (if on-jak? (+! (-> c hunting-blue) 1))
+                    (when (< (-> c n) 64)
+                      (vector-copy! (-> c pos (-> c n)) (-> (the-as process-drawable p) root trans))
+                      (+! (-> c n) 1)
+                      )
+                    )
+                   (else
+                    (+! (-> c red) 1)
+                    (if on-jak? (+! (-> c hunting-red) 1))
+                    )
+                   )
+                 )
+               )
+             )
+            ((or (= sym 'crimson-guard-rider) (= sym 'crimson-blue-guard-rider))
+             (let ((d (-> (the-as process-drawable p) draw)))
+               (when (and (nonzero? d) d (not (logtest? (-> d status) (draw-control-status no-draw))))
+                 (+! (-> c riders) 1)
+                 (if (string-prefix= "crimson-blue-guard" (-> d jgeo name))
+                     (+! (-> c blue-riders) 1)
+                     )
+                 )
+               )
+             )
+            )
+          )
+        )
+      *null-kernel-context*
+      )
+    (dotimes (i (-> c n))
+      (let ((near? #f))
+        (dotimes (j (-> c n))
+          (if (and (!= i j) (< (vector-vector-distance (-> c pos i) (-> c pos j)) (meters 6)))
+              (set! near? #t)
+              )
+          )
+        (if near? (+! (-> c grouped) 1))
+        )
+      )
+    ;; two lines: a format call takes 8 arguments at most
+    (format 0 "SMOKE census red ~D blue ~D blue-mode ~D grouped ~D~%" (-> c red) (-> c blue) (-> c reskin) (-> c grouped))
+    (format 0 "SMOKE census hunting-jak red ~D blue ~D pilots ~D blue ~D~%"
+            (-> c hunting-red) (-> c hunting-blue) (-> c riders) (-> c blue-riders))
+    )
+  (none)
   )
 
 (defun smoke-clip-in-ag? ((g process-drawable) (ag art-group))
@@ -365,6 +504,19 @@ turning to keep facing it. g stays the filmed guard (*smoke-handles* film)."
   (none)
   )
 
+(defun smoke-hit ((g process-drawable))
+  "Hit g once as Jak would: an attack of 1 damage sent from Jak, too little to kill a guard."
+  (set! (-> *smoke-msg* from) (process->ppointer *target*))
+  (set! (-> *smoke-msg* num-params) 2)
+  (set! (-> *smoke-msg* message) 'attack)
+  (set! (-> *smoke-msg* param 0) (the-as uint #f))
+  (set! (-> *smoke-msg* param 1)
+        (the-as uint (static-attack-info ((id (new-attack-id)) (mode 'punch) (damage 1.0))))
+        )
+  (send-event-function g *smoke-msg*)
+  (none)
+  )
+
 (defmacro smoke-kill-and-film (g tag shot?)
   "Film guard g's death from Jak's camera (smoke-jak-near), then smoke-kill. Reports what the death went through in
 5 s: dead, death-start, a stock death-timer (the generic renderer's effect), hidden mesh, back in
@@ -438,15 +590,72 @@ red guard), its speech type and its name, and count them: blue lines, blue lines
   )
 
 ;; ----------------------------------------------------------------------------
+;; The Mods menu (scenario 13)
+;; ----------------------------------------------------------------------------
+
+(defbehavior smoke-menu-shots process ()
+  "Open the Mods menu, check that the three former mods have no entry of their own, go into the
+mod's page and take smoke-mods-menu, then into War zones (smoke-menu-war-zones) and War music
+(smoke-menu-war-music); close the menu."
+  (mods-menu-spawn!)
+  (smoke-wait 0.5)
+  (mods-menu-open!)
+  (smoke-wait 1.0)
+  (let ((menu (the-as popup-menu (ppointer->process *mods-popup-menu*)))
+        (idx -1)
+        (old 0)
+        )
+    (dotimes (i (-> *mods-menu-items* length))
+      (let ((label (-> *mods-menu-items* i label)))
+        (if (string= label "Haven City: Rising Resistance")
+            (set! idx i)
+            )
+        (if (or (string= label "crimson-blueguard") (string= label "crimson-blueguard-peaceful")
+                (string= label "crimson-blueguard-insurrection"))
+            (+! old 1)
+            )
+        )
+      )
+    (smoke-check "the mod's page is in the Mods menu" (the-as symbol (and menu (>= idx 0))))
+    (smoke-check "no entry of their own for the three former mods" (zero? old))
+    (when (and menu (>= idx 0))
+      (set! (-> menu menu-states 0 entry-index) idx)
+      (confirm! menu)
+      (smoke-wait 1.0)
+      (smoke-shot "mods-menu")
+      (smoke-wait 1.0)
+      ;; War zones: the page's 4th entry, War music the 5th
+      (move-down! menu 3)
+      (confirm! menu)
+      (smoke-wait 1.0)
+      (smoke-shot "menu-war-zones")
+      (smoke-wait 1.0)
+      (back! menu)
+      (smoke-wait 0.5)
+      (move-down! menu 1)
+      (confirm! menu)
+      (smoke-wait 1.0)
+      (smoke-shot "menu-war-music")
+      (smoke-wait 1.0)
+      )
+    )
+  (mods-menu-close!)
+  (none)
+  )
+
+;; ----------------------------------------------------------------------------
 ;; The scenarios
 ;; ----------------------------------------------------------------------------
 
 (defbehavior smoke-test-code process ()
+  ;; the menu scenario waits one call deeper than the others: room for its frames across a suspend
+  (stack-size-set! (-> self main-thread) 4096)
   ;; run under the pause and START menus too, on the real clock
   (process-mask-clear! (-> self mask) pause menu progress)
   (set! (-> self clock) (-> *display* real-clock))
   (format 0 "SMOKE start scenario ~D~%" SMOKE_SCENARIO)
-  ;; a debug boot loads save slot 1: wait for Jak, then for the level around him
+  ;; no save is loaded at boot (master-dev's boot, 2026-10-10): wait for Jak, then for the level
+  ;; around him
   (let ((t0 (current-time)))
     (until (and *target* (time-elapsed? t0 (seconds 8)))
       (suspend)
@@ -458,7 +667,8 @@ red guard), its speech type and its name, and count them: blue lines, blue lines
     ((1)
      ;; T1 non-regression: City Insurrection off, Industrial section is stock Jak 2
      (smoke-guard-pools)
-     (smoke-check "City Insurrection is off by default" (not *mod-city-insurrection?*))
+     (smoke-check "the three modes are off by default"
+                  (not (or *mod-city-insurrection?* *mod-city-peaceful?* *mod-city-blue-guards?*)))
      (smoke-check "no blue guard exists with the mod off" (zero? (mod-city-count-total-blue)))
      (smoke-shot "t1-mod-off")
      (smoke-wait 1)
@@ -468,7 +678,7 @@ red guard), its speech type and its name, and count them: blue lines, blue lines
      )
     ((2)
      ;; T2: blue guards play the red guard's clips
-     (mod-crimson-blueguard-insurrection-toggle-enable)
+     (smoke-rebellion-toggle)
      (smoke-wait 30)
      (smoke-guard-pools)
      (smoke-check "City Insurrection is on" *mod-city-insurrection?*)
@@ -495,7 +705,7 @@ red guard), its speech type and its name, and count them: blue lines, blue lines
      )
     ((3)
      ;; T3: blue guards die like red guards (standing collapse and knocked-down shot death)
-     (mod-crimson-blueguard-insurrection-toggle-enable)
+     (smoke-rebellion-toggle)
      (smoke-wait 25)
      (smoke-kill-and-film (smoke-guard #t (meters 250)) "t3-blue-death" #f)
      (smoke-kill-and-film (smoke-guard #t (meters 250)) "t3-blue-shot-death" #t)
@@ -512,7 +722,7 @@ red guard), its speech type and its name, and count them: blue lines, blue lines
        (set! *mod-city-war-pool6-count* SMOKE_POOL6)
        (set! *mod-city-war-pool4-count* SMOKE_POOL4)
        )
-     (mod-crimson-blueguard-insurrection-toggle-enable)
+     (smoke-rebellion-toggle)
      (let ((most 0))
        (dotimes (i 12)
          (smoke-wait 20)
@@ -540,18 +750,18 @@ red guard), its speech type and its name, and count them: blue lines, blue lines
      ;; T6: war starts, again and again: City Insurrection switched on (the war starts around Jak,
      ;; 'kill-all + 'spawn-all + the war zone's purge) and off, 10 times
      (dotimes (i 10)
-       (mod-crimson-blueguard-insurrection-toggle-enable)
+       (smoke-rebellion-toggle)
        (format 0 "SMOKE war start ~D~%" (+ i 1))
        (smoke-wait 12)
        (smoke-guard-pools)
-       (mod-crimson-blueguard-insurrection-toggle-enable)
+       (smoke-rebellion-toggle)
        (smoke-wait 5)
        )
      (smoke-check "the game survived 10 war starts" #t)
      )
     ((6)
      ;; T5: blue guards speak Jak 3's Freedom League lines, alternating with the red guards
-     (mod-crimson-blueguard-insurrection-toggle-enable)
+     (smoke-rebellion-toggle)
      (smoke-wait 10)
      (set! *smoke-line-time* (-> *speech-control* channel-array 0 start-time))
      (let ((t0 (current-time)))
@@ -576,6 +786,100 @@ red guard), its speech type and its name, and count them: blue lines, blue lines
         )
        )
      (smoke-check "red guards still spoke" (> *smoke-lines-red* 0))
+     )
+    ((10)
+     ;; B1: Blue guards. Every guard on foot is the mode's blue guard (no red one), every guard
+     ;; vehicle pilot shown wears the blue mesh, the blue guard plays the red guard's clips and dies
+     ;; knocked down by a shot; all off again, the red guards come back.
+     (smoke-mode 'blue)
+     (smoke-wait 30)
+     (smoke-census)
+     (smoke-check "Blue guards: blue guards on foot" (> (-> *smoke-census* reskin) 0))
+     (smoke-check "Blue guards: no red guard on foot" (zero? (-> *smoke-census* red)))
+     (smoke-check "Blue guards: every pilot shown is blue"
+                  (= (-> *smoke-census* riders) (-> *smoke-census* blue-riders)))
+     (smoke-wait-for-guard *smoke-reskin-type* 40)
+     (let ((g (smoke-guard-of *smoke-reskin-type* (meters 250))))
+       (smoke-check "Blue guards: a blue guard near Jak" (the-as symbol g))
+       (when g
+         (format 0 "SMOKE blue guard art group ~A mesh ~A~%" (-> g draw art-group name) (-> g draw jgeo name))
+         (smoke-check "Blue guards: the blue guard wears the blue mesh"
+                      (string-prefix= "crimson-blue-guard" (-> g draw jgeo name)))
+         )
+       )
+     (smoke-shot "b1-blue-guards")
+     (smoke-wait 1)
+     (smoke-follow-and-film (smoke-guard-of *smoke-reskin-type* (meters 250)) "b1-blue-walk" 4.0)
+     (smoke-kill-and-film (smoke-guard-of *smoke-reskin-type* (meters 250)) "b1-blue-death" #t)
+     (smoke-mode #f)
+     (smoke-wait 20)
+     (smoke-census)
+     (smoke-check "all off: no blue guard" (zero? (+ (-> *smoke-census* reskin) (-> *smoke-census* blue))))
+     (smoke-check "all off: red guards are back" (> (-> *smoke-census* red) 0))
+     )
+    ((11)
+     ;; P1: Peaceful city. Blue guards share the streets with red ones and walk in squads, no guard
+     ;; hunts Jak, and a blue guard Jak hits turns no red guard on him; all off again, no blue guard.
+     (smoke-mode 'peaceful)
+     (smoke-wait 30)
+     (smoke-census)
+     (smoke-check "Peaceful: blue guards out" (> (-> *smoke-census* blue) 0))
+     (smoke-check "Peaceful: red guards still out" (> (-> *smoke-census* red) 0))
+     (smoke-check "Peaceful: blue guards walk in squads" (> (-> *smoke-census* grouped) 0))
+     (smoke-check "Peaceful: no guard hunts Jak"
+                  (zero? (+ (-> *smoke-census* hunting-red) (-> *smoke-census* hunting-blue))))
+     (smoke-wait-for-guard 'crimson-blue-guard 40)
+     (smoke-check "Peaceful: a blue guard near Jak" (the-as symbol (smoke-guard #t (meters 250))))
+     (smoke-shot "p1-peaceful")
+     (smoke-wait 1)
+     (smoke-follow-and-film (smoke-guard #t (meters 250)) "p1-squad" 6.0)
+     (when (smoke-film-guard)
+       (smoke-hit (the-as process-drawable (smoke-film-guard)))
+       )
+     (smoke-wait 6)
+     (smoke-census)
+     (smoke-check "Peaceful: no red guard turns on Jak after he hits a blue guard"
+                  (zero? (-> *smoke-census* hunting-red)))
+     (smoke-mode #f)
+     (smoke-wait 20)
+     (smoke-census)
+     (smoke-check "all off: no blue guard" (zero? (+ (-> *smoke-census* reskin) (-> *smoke-census* blue))))
+     )
+    ((12)
+     ;; X1: the three modes exclude each other. Each switched on in turn switches the two others
+     ;; off and replaces the guards; all off, the city is stock (red guards only).
+     (smoke-mode 'blue)
+     (smoke-wait 15)
+     (smoke-census)
+     (smoke-check "Blue guards on: the two other modes off"
+                  (and *mod-city-blue-guards?* (not *mod-city-peaceful?*) (not *mod-city-insurrection?*)))
+     (smoke-check "Blue guards on: only its own blue guards on foot"
+                  (and (> (-> *smoke-census* reskin) 0) (zero? (-> *smoke-census* blue)) (zero? (-> *smoke-census* red))))
+     (smoke-mode 'peaceful)
+     (smoke-wait 15)
+     (smoke-census)
+     (smoke-check "Peaceful on: the two other modes off"
+                  (and *mod-city-peaceful?* (not *mod-city-blue-guards?*) (not *mod-city-insurrection?*)))
+     (smoke-check "Peaceful on: Blue guards' guards gone, Peaceful's out"
+                  (and (zero? (-> *smoke-census* reskin)) (> (-> *smoke-census* blue) 0)))
+     (smoke-mode 'insurrection)
+     (smoke-wait 20)
+     (smoke-census)
+     (smoke-check "Rebellion on: the two other modes off"
+                  (and *mod-city-insurrection?* (not *mod-city-blue-guards?*) (not *mod-city-peaceful?*)))
+     (smoke-check "Rebellion on: both factions out"
+                  (and (> (-> *smoke-census* blue) 0) (> (-> *smoke-census* red) 0) (zero? (-> *smoke-census* reskin))))
+     (smoke-mode #f)
+     (smoke-wait 20)
+     (smoke-census)
+     (smoke-check "all off: the three modes off"
+                  (not (or *mod-city-blue-guards?* *mod-city-peaceful?* *mod-city-insurrection?*)))
+     (smoke-check "all off: red guards only"
+                  (and (> (-> *smoke-census* red) 0) (zero? (-> *smoke-census* blue)) (zero? (-> *smoke-census* reskin))))
+     )
+    ((13)
+     ;; M1: the mod's page of the Mods menu (retail boot: pictures for the docs)
+     (smoke-menu-shots)
      )
     )
   (format 0 "SMOKE DONE~%")

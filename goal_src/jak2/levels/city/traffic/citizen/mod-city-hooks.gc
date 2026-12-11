@@ -9,15 +9,14 @@
 ;; Haven City: Rising Resistance -- "city mode" wiring manifest.
 ;;
 ;; The shared traffic / guard engine files call the *mod-city-*-hook* function pointers declared
-;; in engine/ai/traffic-h.gc. THIS file defines the two mode flags and points each hook var at a
+;; in engine/ai/traffic-h.gc. THIS file points each hook var at a
 ;; dispatcher: City Insurrection's function (mod-city-insurrection.gc) while *mod-city-insurrection?*
 ;; is on, City Peaceful's (mod-city-peaceful.gc) while *mod-city-peaceful?* is on, the stock default
 ;; otherwise. The two modes exclude each other (the Mods menu switches the other one off), so at most
 ;; one flag is on and every hook is exactly stock with both off.
 ;; ================================================================================================
 
-(define *mod-city-peaceful?* #f)
-(define *mod-city-insurrection?* #f)
+;; *mod-city-peaceful?* and *mod-city-insurrection?* are defined in engine/ai/traffic-h.gc.
 
 ;; hook implementations pulled from mod-city-insurrection.gc (registered before this file in game.gp)
 (define-extern mod-city-insurrection-update-traffic (function traffic-manager none))
@@ -118,10 +117,10 @@
   )
 
 (defun mod-city-pea-guard-vehicle-icon ()
-  "*mod-city-guard-vehicle-icon-hook*: blue minimap dot for guard vehicles while City Peaceful is
-   active -- the exact counterpart of mod-city-pea-guard-rider-type above, so a hellcat / guard-bike
-   flown by a `crimson-blue-guard-rider` reads blue instead of red. Stock red dot otherwise."
-  (if *mod-city-peaceful?*
+  "*mod-city-guard-vehicle-icon-hook*: blue minimap dot for guard vehicles while City Peaceful or
+   the Blue guards mode is active, so a hellcat / guard-bike flown by a blue pilot reads blue
+   instead of red. Stock red dot otherwise."
+  (if (or *mod-city-peaceful?* *mod-city-blue-guards?*)
       (the-as uint (minimap-class blue-guard))
       (the-as uint (minimap-class guard))
       )

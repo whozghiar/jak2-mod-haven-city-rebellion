@@ -3,34 +3,32 @@
 
 #|
   ============================================================================
-  crimson-blueguard-insurrection-menu.gc
-    -> Mods > crimson-blueguard-insurrection
+  haven-city-rising-resistance-menu.gc -> Mods > Haven City: Rising Resistance
   ============================================================================
 
-  Registers the Crimson Blue Guard (City Insurrection) mod with the unified
-  "Mods" menu (goal_src/jak2/pc/features/mods-menu.gc), openable in-game with
-  L3 + SELECT in retail and debug boots.
+  The mod's page of the unified "Mods" menu (goal_src/jak2/pc/features/mods-menu.gc),
+  openable in-game with L3 + SELECT in retail and debug boots.
 
-    [L3 + SELECT] > Mods > crimson-blueguard-insurrection >
-      Enable                       -- master on/off (*mod-city-insurrection?*)
-      War zones > <district flags> -- *mod-city-conflict-mask* bitmask
-      War music > <track flags>    -- *mod-city-war-music*
+    [L3 + SELECT] > Mods > Haven City: Rising Resistance >
+      Blue guards                  -- *mod-city-blue-guards?* (traffic-h.gc)
+      Peaceful city                -- *mod-city-peaceful?* (mod-city-hooks.gc)
+      Rebellion                    -- *mod-city-insurrection?* (mod-city-hooks.gc)
+      War zones > <district flags> -- *mod-city-conflict-mask* bitmask (Rebellion)
+      War music > <track flags>    -- *mod-city-war-music* (Rebellion)
 
-  The flags/helpers live in mod-city-insurrection.gc + mod-city-hooks.gc (both
-  resident in the CWI DGO, non-debug), so the gated engine code links in release
-  builds.
+  The three modes exclude each other: switching one on switches the two others off
+  (mod-rising-resistance-set-mode), then the city's traffic is rebuilt. With all three
+  off the city is stock Jak 2: no blue guards spawn, want-counts are retail, every
+  *mod-city-*-hook* resolves to its stock branch, and the guard.gc war-zone combat
+  tweaks are all gated off.
 
-  With *mod-city-insurrection?* #f the city is byte-for-byte stock Jak 2: no blue
-  guards spawn, `mod-city-insurrection-update-traffic` no-ops, want-counts are
-  retail, every *mod-city-*-hook* resolves to its stock branch, and the guard.gc
-  war-zone combat tweaks are all gated off.
-
-  Wiring: "crimson-blueguard-insurrection-menu.o" is listed in
-  goal_src/jak2/dgos/game.gd immediately after "mods-menu.o".
+  Wiring: "haven-city-rising-resistance-menu.o" is listed in goal_src/jak2/dgos/game.gd
+  after "mods-menu.o".
 |#
 
 ;; --- symbols owned by mod-city-insurrection.gc / mod-city-hooks.gc (CWI DGO) ---
 (define-extern *mod-city-insurrection?* symbol)
+(define-extern *mod-city-peaceful?* symbol)
 (define-extern *mod-city-conflict-mask* int)
 (define-extern *mod-city-war-music* symbol)
 (define-extern city-district->mask (function symbol int))
@@ -74,11 +72,18 @@
   (none)
   )
 
-(defun mod-crimson-blueguard-insurrection-toggle-enable ()
-  "Toggle master enable switch and trigger traffic rebuild."
-  (set! *mod-city-insurrection?* (not *mod-city-insurrection?*))
-  (when (not *mod-city-insurrection?*)
-    (mod-city-war-music-stop)
+(defun mod-rising-resistance-set-mode ((mode symbol))
+  "Switch the mod's city mode from the Mods menu: mode is 'blue (Blue guards), 'peaceful (City
+   Peaceful), 'insurrection (City Insurrection) or #f (all off). The chosen mode goes on and the two
+   others off (they exclude each other); leaving City Insurrection stops its war music. Then the
+   city's traffic is rebuilt, so the change shows within a second or two. Returns nothing."
+  (let ((was-insurrection? *mod-city-insurrection?*))
+    (set! *mod-city-blue-guards?* (= mode 'blue))
+    (set! *mod-city-peaceful?* (= mode 'peaceful))
+    (set! *mod-city-insurrection?* (= mode 'insurrection))
+    (when (and was-insurrection? (not *mod-city-insurrection?*))
+      (mod-city-war-music-stop)
+      )
     )
   (mod-crimson-blueguard-insurrection-rebuild-guards)
   (none)
@@ -111,11 +116,20 @@
 ;; ============================================================================
 
 (define *mod-crimson-blueguard-insurrection-menu*
-  (new 'static 'popup-menu-submenu :label "crimson-blueguard-insurrection"
+  (new 'static 'popup-menu-submenu :label "Haven City: Rising Resistance"
     :entries (new 'static 'boxed-array :type popup-menu-entry
-      (new 'static 'popup-menu-flag :label "Enable (blue vs red faction war)"
+      ;; the three modes: each flag switches its mode on (the two others off), or off
+      (new 'static 'popup-menu-flag :label "Blue guards"
+           :is-toggled? (lambda () *mod-city-blue-guards?*)
+           :on-confirm (lambda () (mod-rising-resistance-set-mode (if *mod-city-blue-guards?* #f 'blue)) (none))
+           )
+      (new 'static 'popup-menu-flag :label "Peaceful city"
+           :is-toggled? (lambda () *mod-city-peaceful?*)
+           :on-confirm (lambda () (mod-rising-resistance-set-mode (if *mod-city-peaceful?* #f 'peaceful)) (none))
+           )
+      (new 'static 'popup-menu-flag :label "Rebellion"
            :is-toggled? (lambda () *mod-city-insurrection?*)
-           :on-confirm (lambda () (mod-crimson-blueguard-insurrection-toggle-enable) (none))
+           :on-confirm (lambda () (mod-rising-resistance-set-mode (if *mod-city-insurrection?* #f 'insurrection)) (none))
            )
       (new 'static 'popup-menu-submenu :label "War zones"
         :entries (new 'static 'boxed-array :type popup-menu-entry
@@ -218,8 +232,8 @@
 ;; Menu builder -- pure: returns the static submenu entry.
 ;; ============================================================================
 
-(defun mod-crimson-blueguard-insurrection-build-menu ()
-  "Return the 'crimson-blueguard-insurrection' submenu entry."
+(defun mod-rising-resistance-build-menu ()
+  "Return the mod's page of the Mods menu."
   (the-as popup-menu-entry *mod-crimson-blueguard-insurrection-menu*)
   )
 
@@ -227,4 +241,4 @@
 ;; Register with the unified Mods menu (top-level, runs at file load).
 ;; ============================================================================
 
-(mods-menu-register "crimson-blueguard-insurrection" mod-crimson-blueguard-insurrection-build-menu)
+(mods-menu-register "Haven City: Rising Resistance" mod-rising-resistance-build-menu)

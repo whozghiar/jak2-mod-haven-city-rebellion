@@ -464,20 +464,30 @@
        ;; completeness but never actually spawns: lwide-activate below leaves its `level` #f for
        ;; both lwidea and lwideb, and spawn-all only arms trtflags-3 -- which spawning requires --
        ;; for a type whose level is active. Nothing should rely on pool 7 producing a guard.
+       ;; Rising Resistance: the Blue guards mode swaps every guard for the plain blue one
+       ;; (crimson-blue-guard-reskin); the two other modes pick blue or red per spawn (the hook).
        (let ((spawn-blue? (*mod-city-guard-spawn-blue-hook* arg1)))
          (set! v0-0 (citizen-spawn
                        arg0
-                       (if spawn-blue? crimson-blue-guard crimson-guard)
+                       (cond
+                         (*mod-city-blue-guards?* crimson-blue-guard-reskin)
+                         (spawn-blue? crimson-blue-guard)
+                         (else crimson-guard)
+                         )
                        arg1
                        ))
          )
        )
       (((traffic-type crimson-guard-0))
-       ;; Secondary stock pool.
+       ;; Secondary stock pool: the same choice.
        (let ((spawn-blue? (*mod-city-guard-spawn-blue-hook* arg1)))
          (set! v0-0 (citizen-spawn
                        arg0
-                       (if spawn-blue? crimson-blue-guard crimson-guard)
+                       (cond
+                         (*mod-city-blue-guards?* crimson-blue-guard-reskin)
+                         (spawn-blue? crimson-blue-guard)
+                         (else crimson-guard)
+                         )
                        arg1
                        ))
          )

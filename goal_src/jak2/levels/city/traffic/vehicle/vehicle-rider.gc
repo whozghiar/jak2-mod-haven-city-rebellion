@@ -400,7 +400,14 @@ This commonly includes things such as:
     this
     (the-as
       skeleton-group
-      (art-group-get-by-name *level* "skel-crimson-guard-rider" (the-as (pointer uint32) #f))
+      ;; Rising Resistance, Blue guards mode: the blue mesh on the stock rider, so the pilots of
+      ;; the guard bikes and Hellcats match the guards on foot. Both skeleton groups are in CWI and
+      ;; share the 38-joint skeleton and clip slots, so riding-anim stays valid either way.
+      (art-group-get-by-name
+        *level*
+        (if *mod-city-blue-guards?* "skel-crimson-blue-guard-rider" "skel-crimson-guard-rider")
+        (the-as (pointer uint32) #f)
+        )
       )
     (the-as pair 0)
     )

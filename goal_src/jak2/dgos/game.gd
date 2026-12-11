@@ -396,9 +396,8 @@
   "default-menu.o"
   "anim-tester-x.o" ;; added
   "vag-player.o" ;; added
-  "crimson-blueguard-insurrection-menu.o" ;; added (MOD) -- Mods > crimson-blueguard-insurrection (see pc/features/crimson-blueguard-insurrection-menu.gc)
+  "haven-city-rising-resistance-menu.o" ;; added (MOD) -- Mods > Haven City: Rising Resistance (see pc/features/haven-city-rising-resistance-menu.gc)
   "crimson-blueguard-speech.o" ;; added (MOD) -- blue guards speak Jak 3 lines (see pc/features/crimson-blueguard-speech.gc)
-  "crimson-blueguard-peaceful-menu.o" ;; added (MOD) -- Mods > crimson-blueguard-peaceful (see pc/features/crimson-blueguard-peaceful-menu.gc)
   "default-menu-pc.o" ;; added
   "dir-tpages.go"
   "tpage-11.go"

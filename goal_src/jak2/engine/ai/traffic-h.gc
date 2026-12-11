@@ -93,10 +93,18 @@
 ;; stay byte-identical across the whole mod family; only the set of registered mode libraries and
 ;; the contents of mod-city-hooks.gc differ per branch.
 ;;
-;; The two mode flags stay too -- the debug-menu pick-funcs need to clear the other one, so both
-;; symbols exist on every branch (defined in mod-city-hooks.gc, default #f).
-(define-extern *mod-city-peaceful?* symbol)
-(define-extern *mod-city-insurrection?* symbol)
+;; Haven City: Rising Resistance's three exclusive city modes, all off by default. They are defined
+;; here (GAME, always loaded) and not in a city file, so a mode switched on from the Mods menu stays
+;; on when the city level loads again.
+;; City Peaceful (mod-city-peaceful.gc).
+(define *mod-city-peaceful?* #f)
+;; Haven City: Rising Resistance, Blue guards mode: every ambient guard spawns as the plain blue
+;; crimson-blue-guard-reskin (a red guard with the blue mesh), guard bikes and Hellcats get blue
+;; pilots and blue map dots. Defined here (GAME, always loaded) so the Mods menu can set it anywhere.
+;; Excludes City Peaceful and City Insurrection (the Mods menu switches them off).
+(define *mod-city-blue-guards?* #f)
+;; City Insurrection (mod-city-insurrection.gc).
+(define *mod-city-insurrection?* #f)
 ;; City Insurrection war-zone district configuration (see mod-city-insurrection.gc).
 (define-extern *mod-city-conflict-district* symbol)
 (define-extern *mod-city-conflict-mask* int)
@@ -116,6 +124,7 @@
 (declare-type crimson-blue-guard crimson-guard)
 (declare-type crimson-guard-rider process-focusable)
 (declare-type crimson-blue-guard-rider crimson-guard-rider)
+(declare-type crimson-blue-guard-reskin crimson-guard)
 
 ;; the *mod-city-*-hook* function pointers (need the forward-declared types above)
 ;; per-frame traffic shaping, called from traffic-manager::update (arg: traffic-manager)

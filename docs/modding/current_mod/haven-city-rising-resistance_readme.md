@@ -1,14 +1,18 @@
-# Jak 2 — Haven City Rebellion (`haven-city-rebellion`)
+# Jak 2 — Haven City: Rising Resistance (`haven-city-rising-resistance`)
 
-> **Mod Readme**
->
-> - **Repository:** [`whozghiar/jak2-mod-haven-city-rebellion`](https://github.com/whozghiar/jak2-mod-haven-city-rebellion)
-> - **Type:** `features`
+The developer guide of Haven City: Rising Resistance: how its blue guard is built, its three city
+modes and their Mods menu page, the engine changes, and how to test them. The player's view is the
+root `README.md`.
+
+> - **Repository:** [`whozghiar/jak2-mod-haven-city-rising-resistance`](https://github.com/whozghiar/jak2-mod-haven-city-rising-resistance)
+> - **Merges:** Blue Krimzon Guard, Peaceful Haven City and Haven City Rebellion, three former mods
+>   (`jak2-mod-blue-krimzon-guard`, `jak2-mod-peaceful-haven-city`, `jak2-mod-haven-city-rebellion`),
+>   which stay available on their own
 > - **Depends on:** the existing `build-actor` custom-actor pipeline
 >   (`goal_src/jak2/lib/project-lib.gp`, `goalc/build_actor/`)
-> - **Mod artifact (AGENTS.md rule 8):** [Haven City Rebellion](https://claude.ai/artifact/TQ7irNvk1t1UKKUqH7iThD),
+> - **Mod artifact (AGENTS.md rule 8):** [Haven City: Rising Resistance](https://claude.ai/artifact/RUkRbLFuDwK3iPQ6LQ3xW8),
 >   the features with GIFs from the smoke tests; update it with every change to the mod
-> - **Smoke tests:** [`haven-city-rebellion_tests.md`](haven-city-rebellion_tests.md)
+> - **Smoke tests:** [`haven-city-rising-resistance_tests.md`](haven-city-rising-resistance_tests.md)
 
 ---
 
@@ -21,8 +25,19 @@ own death states with the same purple cloud (§3.4), and keeps its collision; it
 difference is that it is passive toward Jak by default, and only becomes
 personally hostile toward him if he attacks it directly (no city-wide alarm either way) — see §5.
 It also has 8 HP, rolls its own weapon and keeps a ranged standoff distance (§6, §8).
-A separate, manually-triggered function makes it fight another guard on purpose (also §5). It is
-mixed into Haven City's ambient guard traffic while City Insurrection is enabled (§9.2).
+A separate, manually-triggered function makes it fight another guard on purpose (also §5).
+
+The mod has three city modes, all off by default and exclusive (one on switches the two others
+off), each from a former mod:
+
+| Mode (Mods menu) | Flag | Former mod | Guards on foot |
+|---|---|---|---|
+| Blue guards | `*mod-city-blue-guards?*` | Blue Krimzon Guard | every ambient guard is a `crimson-blue-guard-reskin`, a red guard in blue (§9.1) |
+| Peaceful city | `*mod-city-peaceful?*` | Peaceful Haven City | `crimson-blue-guard` patrol squads mixed with red guards (§9.2) |
+| Rebellion | `*mod-city-insurrection?*` | Haven City Rebellion | the three-front civil war of `crimson-blue-guard` and red guards (§9.3) |
+
+The three flags are defined in `engine/ai/traffic-h.gc` (GAME, always loaded), so a mode switched
+on outside the city stays on when the city loads.
 
 The model is made from the player's own Jak 2 disc, never committed: `mod_models`
 (`scripts/modding/mod_models.py`, `task modding-models` in a clone, the extractor at a launcher
@@ -225,12 +240,12 @@ compile with `:force` after Jak 3's files come or go.
   `*mod-city-guard-spawn-blue-hook*` (declared in `traffic-h.gc`, wired in `mod-city-hooks.gc`)
   and spawn `crimson-blue-guard` instead of `crimson-guard` when it returns `#t`. The hook
   returns `#f` while `*mod-city-insurrection?*` is off, and otherwise picks the faction from
-  Jak's district (§9.2). `*crimson-blue-guard-ratio*` (default `2`) is still defined, but nothing
+  Jak's district (§9.3). `*crimson-blue-guard-ratio*` (default `2`) is still defined, but nothing
   reads it any more. This is the **only** spawn-type touch point: the `traffic-type` enum and the
   `guard-type-info-array` weighting table are untouched — `crimson-blue-guard` is just an
   alternate concrete type for an existing spawn decision, so all traffic-engine bookkeeping (nav
   mesh, alert state, population counts) behaves identically whichever variant lands in that
-  process slot. The other traffic-engine changes are City Insurrection hooks (§6, §9.2).
+  process slot. The other traffic-engine changes are City Insurrection hooks (§6, §9.3).
 - `(declare-type crimson-blue-guard crimson-guard)` was added near the top of `traffic-manager.gc`
   so the reference above compiles independent of file ordering (same idiom as `crimson-guard`'s
   own forward declaration in `traffic-engine.gc`).
@@ -299,7 +314,7 @@ target is (it reads `(-> this focus handle)`/`traffic-target-status handle`, not
 another guard, only at Jak, so this exact combination (guard vs. guard) has no native precedent to
 verify against. Whether a red guard that gets shot back fights back is governed by `guard.gc`'s
 `'hit` case, which this mod extends: a red guard hit by a blue guard targets it and goes hostile
-without raising the alert ("Reciprocal retaliation", §9.2).
+without raising the alert ("Reciprocal retaliation", §9.3).
 
 ## 6. Engine Changes Made on This Branch
 
@@ -317,17 +332,20 @@ without raising the alert ("Reciprocal retaliation", §9.2).
 | `custom_assets/jak2/models/models.jsonc` | the blue guard model made from the disc (rip of `FRA.DGO`, `images`, `recolor`); both `.glb` gitignored | no game file in the repository — see §1, §4.3 |
 | `scripts/modding/mod_models.py` | a model's `images` (an image of the rip in place of another) and the recolor rule's `value` (brightness) | the blue guard's dark armor pieces and its blue's shade (master-dev candidate) |
 | `goal_src/jak2/levels/city/traffic/citizen/crimson-blue-guard.gc` | `citizen-init!`, `general-event-handler` overrides + standalone `crimson-blue-guard-attack-guards` function | passivity toward Jak + manual guard-vs-guard trigger — see §5 |
-| `goal_src/jak2/levels/city/traffic/citizen/crimson-blue-guard.gc` | no `crimson-guard-method-214`/`216`/`222` override (gun shot, line-of-sight probe, taser lightning) | both `.glb` copies keep the native 38-bone skeleton, so the inherited methods read the muzzle/beam origin from native joints 14/15 ("blast"/"dirblast") unchanged; the former method-214 override is gone (§9.3) |
+| `goal_src/jak2/levels/city/traffic/citizen/crimson-blue-guard.gc` | no `crimson-guard-method-214`/`216`/`222` override (gun shot, line-of-sight probe, taser lightning) | both `.glb` copies keep the native 38-bone skeleton, so the inherited methods read the muzzle/beam origin from native joints 14/15 ("blast"/"dirblast") unchanged; the former method-214 override is gone (§9.4) |
 | `goal_src/jak2/levels/city/traffic/citizen/crimson-blue-guard.gc` | `crimson-blue-guard-wear-red-clips`, `crimson-blue-guard-start-death`, `crimson-blue-guard-death-cloud`, `'effect-control` case of `general-event-handler` | the red guard's clips and stock death states; the `death-default` cloud made by hand, since its `death-timer` crashes the generic renderer on the dummy build-actor `merc-ctrl` (§3.3, §3.4) |
 | `game/overlord/jak2/iso.cpp`, `iso.h`, `iso_api.cpp` | second VAG directory `VAGDIRM.AYB` / wads `VAGWADM.<language>`, loaded when present | Jak 3's voice lines (§3.5) |
 | `goalc/make/Tools.cpp`, `Tools.h`, `MakeSystem.cpp`; `common/goos/Interpreter.cpp`, `.h` | `pack-jak3-vags` tool; GOOS `file-exists?` | packs Jak 3's lines at build, skipped without the copied files (§3.5) |
 | `goal_src/jak2/engine/sound/speech.gc`, `pc/features/crimson-blueguard-speech.gc` (new, `game.gd`), `game.gp`, `custom_assets/jak2/models/models.jsonc` | speech request hook, blue copies of the guard speech types, the pack step, the disc copy | blue guards' Jak 3 lines, factions alternating (§3.5) |
-| `game/runtime.cpp` | a vectored exception handler printing a native crash's address, registers and GOAL return addresses (offsets to match against the log's `link finish` lines) | naming a crash's object files with no debugger (§9.3) |
-| `goal_src/jak2/levels/city/traffic/traffic-engine-h.gc`, `traffic-engine.gc` | `TRAFFIC_INACTIVE_PER_TYPE` 40 (stock 20): `inactive-object-array` 840 handles, `add-reserved-process` cap, the per-type stride in `reset-and-init-from-manager` | room for the war's 40-guard pools (§9.3); no effect on stock traffic (want-counts of 15 at most) |
+| `game/runtime.cpp` | a vectored exception handler printing a native crash's address, registers and GOAL return addresses (offsets to match against the log's `link finish` lines) | naming a crash's object files with no debugger (§9.4) |
+| `goal_src/jak2/levels/city/traffic/traffic-engine-h.gc`, `traffic-engine.gc` | `TRAFFIC_INACTIVE_PER_TYPE` 40 (stock 20): `inactive-object-array` 840 handles, `add-reserved-process` cap, the per-type stride in `reset-and-init-from-manager` | room for the war's 40-guard pools (§9.4); no effect on stock traffic (want-counts of 15 at most) |
 | `goal_src/jak2/engine/ai/traffic-h.gc` | `(define-extern *mod-city-peaceful?* symbol)` / `(define-extern *mod-city-insurrection?* symbol)` | forward declarations so engine code and the menu file can reference the flags regardless of compile order |
 | `goal_src/jak2/levels/city/traffic/citizen/mod-city-hooks.gc` | `*mod-city-peaceful?*` / `*mod-city-insurrection?*` globals, both default `#f` | CWI-resident non-debug home for the flags. `*mod-city-insurrection?*` is the **master enable** for this branch. |
-| `goal_src/jak2/pc/features/crimson-blueguard-insurrection-menu.gc` *(new)* | `mod-crimson-blueguard-insurrection-build-menu` + 3 toggle/select functions (`…-toggle-enable`, `…-toggle-district`, `…-select-music`) + two flushes — `mod-crimson-blueguard-insurrection-rebuild-guards` (`'kill-all` + `'spawn-all`, used by `Enable`) and `mod-crimson-blueguard-insurrection-flush-guards` (light park, used by the war-zone picker) — registered via `(mods-menu-register "crimson-blueguard-insurrection" …)` | the mandatory Mods-menu toggle (L3 + SELECT, retail-safe popup menu): `Enable` / `War zones` submenu / `War music` submenu. **Replaces** the old hand-rolled "Mods" root-menu block in `default-menu-pc.gc` (now reverted to stock). Wired in `game.gd` after `mods-menu.o`. |
-| `goal_src/jak2/dgos/game.gd` | `"crimson-blueguard-insurrection-menu.o"` after `"mods-menu.o"` | menu-file residency in GAME.CGO |
+| `goal_src/jak2/pc/features/haven-city-rising-resistance-menu.gc` *(new)* | the mod's page of the Mods menu (§9): `mod-rising-resistance-set-mode` (the three exclusive modes), `mod-crimson-blueguard-insurrection-toggle-district`, `…-select-music`, the two flushes `mod-crimson-blueguard-insurrection-rebuild-guards` (`'kill-all` + `'spawn-all`) and `…-flush-guards` (light park, used by the war-zone picker), registered via `(mods-menu-register "Haven City: Rising Resistance" …)` | the mandatory Mods-menu toggle (L3 + SELECT, retail-safe popup menu) |
+| `goal_src/jak2/dgos/game.gd` | `"haven-city-rising-resistance-menu.o"` after `"mods-menu.o"` | menu-file residency in GAME.CGO |
+| `goal_src/jak2/engine/ai/traffic-h.gc` | the three mode flags (§1), `(declare-type crimson-blue-guard-reskin crimson-guard)` | flags that survive a city reload; the Blue guards mode's type for the pools |
+| `goal_src/jak2/levels/city/traffic/traffic-manager.gc`, `vehicle/vehicle-rider.gc` | the guard pools build `crimson-blue-guard-reskin` while `*mod-city-blue-guards?*` is on; pilots take `skel-crimson-blue-guard-rider` | the Blue guards mode (§9.1) |
+| `goal_src/jak2/levels/city/traffic/citizen/mod-city-peaceful.gc`, `mod-city-hooks.gc` | Peaceful city's hooks; the dispatcher that sends every `*mod-city-*-hook*` to the mode that is on, stock with all three off | Peaceful city (§9.2) next to Rebellion |
 | `goal_src/jak2/levels/city/traffic/traffic-manager.gc` | `*mod-city-insurrection?*` gate added to: `traffic-want-counts` slots 18/19 (`(if *mod-city-insurrection?* 8 4)` / `… 8 3)`), and the `spawn-all` dark-guard roll's pool-0/2 extension | OFF ⇒ retail want-counts and retail dark-guard eligibility |
 | `goal_src/jak2/levels/city/traffic/citizen/guard.gc` | `*mod-city-insurrection?*` gate added to every previously-ungated addition: the `'touched`/`'touch` melee case, the `'traffic-activate` intercept, `crimson-guard-method-214`'s grenade branch, the `dead` traffic-target drop, guard-type-2 ranged-fire eligibility, the 3→2/0 burst-count change, and both `event-self 'touched` cshape-init sets | OFF ⇒ every stock `crimson-guard` behaves byte-for-byte like retail |
 
@@ -355,7 +373,7 @@ custom art-group link path in `joint.gc`/`level.gc` is inert. The C++
 3. `task repl`, then `(mi)` — must reach "Successfully built all N targets" with no
    `could not find a master slot to link` / `link-art` errors.
 4. `task boot-game` (or `(r)` from the REPL), reach Haven City.
-4b. **Enable the mod:** `L3 + SELECT ▸ Mods ▸ crimson-blueguard-insurrection ▸ Enable`. OFF by default —
+4b. **Enable the mod:** `L3 + SELECT ▸ Mods ▸ Haven City: Rising Resistance ▸ Rebellion`. OFF by default —
     verify first that with it OFF the city shows only red guards, retail traffic density, and
     normal guard combat (4-round rifle bursts, no grenade launchers). Then set the war zone in the
     `War zones` submenu (default: Industrial). Toggling re-rolls / purges the city traffic live
@@ -375,7 +393,7 @@ custom art-group link path in `joint.gc`/`level.gc` is inert. The C++
    but the city-wide alert (top-right alarm indicator) should **not** trigger from this.
 9. **Death, collision, everything else:** kill a blue guard, get it hit by a vehicle, shocked
    (yellow hit), etc. It must look and behave like a red guard: same death clip, same purple cloud
-   (§3.4). The smoke tests T2 and T3 check it (`haven-city-rebellion_tests.md`).
+   (§3.4). The smoke tests T2 and T3 check it (`haven-city-rising-resistance_tests.md`).
 10. **Manual guard-vs-guard trigger:** `(define g (spawn-crimson-blue-guard-debug 0))` then
     `(crimson-blue-guard-attack-guards (the-as crimson-blue-guard g))` near a red guard — it should
     go hostile and fight. This combination has no native precedent (stock guards never fight each
@@ -398,15 +416,16 @@ custom art-group link path in `joint.gc`/`level.gc` is inert. The C++
 | Passivity toward Jak + personal retaliation, no alarm | ✅ done, verified in-game |
 | `crimson-blue-guard-attack-guards` manual trigger | ✅ done, verified in-game |
 | Red guard clips and death (§3.3, §3.4) | ✅ done, smoke tests T2 and T3 |
-| City Peaceful patrol squads (2-3 members, formation navigation, adaptive speed, leader promotion) | not in this mod: City Peaceful ships in [`whozghiar/jak2-mod-peaceful-haven-city`](https://github.com/whozghiar/jak2-mod-peaceful-haven-city) |
-| Squad mutual defense & Faction friendly-fire immunity | ✅ friendly-fire immunity done: blue members & projectiles are fully immune to friendly fire; squad mutual defense is inert here, since no squad forms without City Peaceful |
-| Squad weapon loadout diversity | not in this mod: City Peaceful only |
+| Blue guards mode (every guard blue, red behavior, grenade launcher, blue pilots) | ✅ done, smoke test B1 |
+| Peaceful city patrol squads (2-3 members, formation navigation, adaptive speed, leader promotion) | ✅ done, smoke test P1 |
+| Squad mutual defense & Faction friendly-fire immunity | ✅ done: blue members and projectiles are immune to friendly fire; a squad defends a member (Peaceful city) |
+| Squad weapon loadout diversity | ✅ done (Peaceful city) |
 | Faithful Crimson Guard combat AI | ✅ done, verified in-game: standoff distance (~6.5m–9m), reactive laser bursts/parabolic grenades as soon as LOS is acquired (up to 50m), evasive sideways rolls, emergency-only close attack (< 2.5m) followed by evasive recovery roll |
-| "Mods" menu entry (L3 + SELECT ▸ `Mods ▸ crimson-blueguard-insurrection`: `Enable` + `War zones` + `War music`) | ✅ done; `Enable` rebuilds the city traffic and each war-zone pick flushes the city guards, so the new rules apply immediately |
+| "Mods" menu entry (L3 + SELECT ▸ `Mods ▸ Haven City: Rising Resistance`: `Blue guards`, `Peaceful city`, `Rebellion` + `War zones` + `War music`) | ✅ done; each mode rebuilds the city traffic and each war-zone pick flushes the city guards, so the new rules apply immediately |
 | City Insurrection — nickname-based district zoning (`city-level-name-at-pos` → `city-district-of-level`) | ✅ done: Slums (`ctysluma/b/c`) = blue unless toggled into the war zone, the selected war-zone districts = conflict, everything else = red — verified level names, no hardcoded coordinates; probes only the traffic-engine's linked `level-data-array` grids (never a raw `*level*` bsp pointer — that crashed on the `ctyport→ctyinda` transition) |
-| City Insurrection — **configurable war zone** (`*mod-city-conflict-mask*`) | ✅ done: `L3 + SELECT ▸ Mods ▸ crimson-blueguard-insurrection ▸ War zones` toggles any mix of Slums, Water Slums, Industrial (default), Port, Bazaars, Gardens, Main Town, Stadium and Palace, or All City; changing it re-zones and flushes the guards live |
+| City Insurrection — **configurable war zone** (`*mod-city-conflict-mask*`) | ✅ done: `L3 + SELECT ▸ Mods ▸ Haven City: Rising Resistance ▸ War zones` toggles any mix of Slums, Water Slums, Industrial (default), Port, Bazaars, Gardens, Main Town, Stadium and Palace, or All City; changing it re-zones and flushes the guards live |
 | City Insurrection — strict per-zone spawning (single-faction pools, faction by district) | ✅ done: `traffic-object-spawn` picks blue in the Slums, red in Loyalist districts, 70/30 (loyalists/insurgents) in the war zone; a district change is reconciled incrementally (`mod-city-guard-pool-reconcile`, ≤2 wrong-faction retirements per pool per frame) so the pool is always the right faction — no filtering, no wasted slots |
-| City Insurrection — war zone: no civilians/vehicles + dense guard battle | ✅ done: `want-count` for citizens (0–3), metalheads (8–10) and vehicles (11–19) forced to 0 in the war zone (drained by `kill-excess-once` + natural despawn); **two** guard pools — stock `crimson-guard-1` (`*mod-city-war-pool6-count*` 40) + the secondary `crimson-guard-0` (`*mod-city-war-pool4-count*` 40) — `inv-density-factor` 1.25 → 80 guards (about 40 fighting at once), 70/30; a pool's pooled slots raised from 20 to 40 (`TRAFFIC_INACTIVE_PER_TYPE`, §9.3); all restored on zone/mode change |
+| City Insurrection — war zone: no civilians/vehicles + dense guard battle | ✅ done: `want-count` for citizens (0–3), metalheads (8–10) and vehicles (11–19) forced to 0 in the war zone (drained by `kill-excess-once` + natural despawn); **two** guard pools — stock `crimson-guard-1` (`*mod-city-war-pool6-count*` 40) + the secondary `crimson-guard-0` (`*mod-city-war-pool4-count*` 40) — `inv-density-factor` 1.25 → 80 guards (about 40 fighting at once), 70/30; a pool's pooled slots raised from 20 to 40 (`TRAFFIC_INACTIVE_PER_TYPE`, §9.4); all restored on zone/mode change |
 | City Insurrection — Loyalist district police density | ✅ the stock `crimson-guard-1` pool is left **byte-for-byte vanilla** in Loyalist districts (base `want-count`, alert-scaled `target-count`) |
 | City Insurrection — autonomous inter-faction combat (`crimson-guard-insurrection-scan`) | ✅ done: red hunts blue / blue hunts red within **~150 m** (was 40 m) from `active` **and** `search`, full weapon AI, zero effect on Jak's wanted level; `find-nearest-enemy-guard` scans both trackers (the decomp's `citizen`/`vehicle` tracker aliases are swapped — guards are in `vehicle-tracker-array`) |
 | City Insurrection — alert-free zones (`increase-alert-level` choke + `set-alert-level 0`) | ✅ done: no alert can start or persist in the Slums **or** the war zone, from any source — hitting a red guard in the war zone raises nothing; only loyalist districts run the wanted system |
@@ -414,14 +433,39 @@ custom art-group link path in `joint.gc`/`level.gc` is inert. The C++
 ## 9. "Mods" Menu Entry & Features
 
 The retail-safe "Mods" popup menu (**L3 + SELECT**, in a normal launcher boot too — see
-[`mods_menu.md`](../guides/mods_menu.md)) has one entry for this mod,
-`crimson-blueguard-insurrection` (`goal_src/jak2/pc/features/crimson-blueguard-insurrection-menu.gc`):
-**Enable** (City Insurrection, `*mod-city-insurrection?*`, off by default), a `War zones` submenu
-and a `War music` submenu. It is freely reversible.
+[`mods_menu.md`](../guides/mods_menu.md)) has one entry for this mod, **Haven City: Rising
+Resistance** (`goal_src/jak2/pc/features/haven-city-rising-resistance-menu.gc`):
 
-### 9.1 City Peaceful (not part of this mod)
-City Peaceful ships in [`whozghiar/jak2-mod-peaceful-haven-city`](https://github.com/whozghiar/jak2-mod-peaceful-haven-city);
-this mod keeps only its inert squad plumbing in `crimson-blue-guard.gc`. There, when toggled on:
+| Entry | Does |
+|---|---|
+| Blue guards | Blue guards mode on or off (§9.1) |
+| Peaceful city | Peaceful city mode on or off (§9.2) |
+| Rebellion | Rebellion (City Insurrection) on or off (§9.3) |
+| War zones | Rebellion's war districts: All City, Slums, Water Slums, Industrial (default), Port, Bazaars, Gardens, Main Town, Stadium, Palace |
+| War music | Rebellion's fight music: danger9 (default), danger1, battle, danger10, danger11, danger3, none |
+
+`mod-rising-resistance-set-mode` switches a mode: the chosen flag on, the two others off (leaving
+Rebellion stops its war music), then `'kill-all` + `'spawn-all` on the traffic manager rebuilds every
+pool, plus the war zone's purge when Jak stands in one. The guards change within a second or two,
+without a reload. With the three modes off, Haven City is stock Jak 2.
+
+### 9.1 Blue guards
+Every ambient guard on foot spawns as `crimson-blue-guard-reskin` (`crimson-blue-guard.gc`), a
+`crimson-guard` with the blue guard's mesh and nothing else of the blue faction: it reacts to
+crimes, joins the city alert, chases and arrests Jak and changes weapons with the alert, as a red
+guard does. It plays the red guard's clips and dies with its cloud (§3.3, §3.4: the same two
+functions as the blue guard). One in three rolls a grenade launcher (`grenade-launcher?`, its own
+`crimson-guard-method-214`: a `vehicle-grenade` every 2 s at most instead of the rifle's bolts).
+Guard bikes and Hellcats get blue pilots (`vehicle-rider-method-32` picks
+`skel-crimson-blue-guard-rider`), and guards and guard vehicles show blue on the minimap (the blue
+view cone, `mod-city-pea-guard-vehicle-icon`). `traffic-manager.gc`'s two guard pools build the
+reskin first while the flag is on.
+
+### 9.2 Peaceful city
+In `mod-city-peaceful.gc`, through the `*mod-city-*-hook*` layer (`mod-city-hooks.gc`). The guard
+pools are an id-parity mix (odd spawn ids build a `crimson-blue-guard`), and a blue one goes out
+first whenever one is free (`mod-pea-guard-activate`). Guard bike and Hellcat want-counts are 8 and
+8 (stock 4 and 3). When on:
 - **Ambient Patrol Squads:** blue guards spawn in tight 2-to-3 member squads walking Haven City in
   formation (wingmen offset relative to the leader's rotation quaternion). Followers dynamically
   accelerate (up to 1.5×) or slow down (0.85×) to keep rank, and automatically promote follower 1
@@ -438,7 +482,7 @@ this mod keeps only its inert squad plumbing in `crimson-blue-guard.gc`. There, 
   `roll-right`). Melee rifle-butts are strictly an emergency counter (< 2.5m) immediately followed
   by an evasive roll to get back into a firing stance.
 
-### 9.2 City Insurrection (✅ Fully Implemented)
+### 9.3 Rebellion (City Insurrection)
 Haven City becomes a three-front territorial civil war. Districts are classified by the **loaded
 city-level name** that owns a position — `city-level-name-at-pos` → `city-district-of-level` →
 `city-zone-from-level-name` in
@@ -454,7 +498,7 @@ only verified level names (`level-info.gc`), never hardcoded map coordinates:
 |---|---|---|
 | **Blue — Slums (Rebel Stronghold)** | `ctysluma`, `ctyslumb`, `ctyslumc` | 100% lone blue guards, random weapons; alert-free safe haven |
 | **Red — Loyalist (Baron's districts)** | every district that is *not* the Slums or the selected war zone | 100% stock red/yellow Crimson Guards, **fully vanilla** density & policing toward Jak |
-| **Conflict — War Zone** | the districts toggled in `L3 + SELECT ▸ Mods ▸ crimson-blueguard-insurrection ▸ War zones` — **Industrial (`ctyinda/b`) by default**, or any mix of Slums / Water Slums / Port / Bazaars / Gardens / Main Town / Stadium / Palace, or All City | **80 guards** (`*mod-city-war-pool6-count*` 40 + `*mod-city-war-pool4-count*` 40), dynamic 70% loyalists / 30% insurgents, **no civilians, no metalheads, no vehicles**; the two factions fight each other on sight; alert-free |
+| **Conflict — War Zone** | the districts toggled in `L3 + SELECT ▸ Mods ▸ Haven City: Rising Resistance ▸ War zones` — **Industrial (`ctyinda/b`) by default**, or any mix of Slums / Water Slums / Port / Bazaars / Gardens / Main Town / Stadium / Palace, or All City | **80 guards** (`*mod-city-war-pool6-count*` 40 + `*mod-city-war-pool4-count*` 40), dynamic 70% loyalists / 30% insurgents, **no civilians, no metalheads, no vehicles**; the two factions fight each other on sight; alert-free |
 
 When toggled on in the Mods menu:
 - **Configurable war zone** (`*mod-city-conflict-mask*`): the `War zones` sub-menu
@@ -473,7 +517,7 @@ When toggled on in the Mods menu:
 - **War-Zone Guard Density (80 guards)** (`mod-city-insurrection-shape-guard-pools`):
   Two guard pools are mobilized: Pool 6 (`crimson-guard-1`, `*mod-city-war-pool6-count*` 40) and
   Pool 4 (`crimson-guard-0`, `*mod-city-war-pool4-count*` 40). Pool 7 (`crimson-guard-2`) can never
-  spawn and is left off (§9.3). With `inv-density-factor` set to `1.25` (`*mod-city-war-density*`,
+  spawn and is left off (§9.4). With `inv-density-factor` set to `1.25` (`*mod-city-war-density*`,
   4x denser spacing than retail) and continuous `fast-spawn #t`, about 40 of the 80 fight at once
   (40 at most in smoke test T4).
 - **Dynamic Faction Balancing (70% Loyalists / 30% Insurgents):**
@@ -518,8 +562,8 @@ When toggled on in the Mods menu:
     frame Jak is in either zone, so any alert he *carried in* drops instantly.
   - Loyalist gunships (`guard-bike` 18, `hellcat` 19) are kept out of the Slums and the war zone
     (`want-count` 0). Hitting a blue guard still triggers only that guard's personal self-defense.
-- **Live mode / config switching** (`crimson-blueguard-insurrection-menu.gc`), in two strengths:
-  - `Enable` runs `mod-crimson-blueguard-insurrection-rebuild-guards`: a full `'kill-all` + `'spawn-all` on the traffic
+- **Live mode / config switching** (`haven-city-rising-resistance-menu.gc`), in two strengths:
+  - a mode switch runs `mod-crimson-blueguard-insurrection-rebuild-guards`: a full `'kill-all` + `'spawn-all` on the traffic
     manager. This is the only thing that works, because the traffic engine allocates each
     pool's processes once at city load and then parks and reuses them — a `crimson-guard` that
     already exists keeps its GOAL type forever, so merely parking the pools handed the same
@@ -539,7 +583,7 @@ When toggled on in the Mods menu:
   the ≤2 grids the traffic engine has linked in `level-data-array` (the same set `update-traffic`
   uses) and recovers the level name by pointer identity.
 
-### 9.3 War-zone load budget (and the crash it used to cause)
+### 9.4 War-zone load budget (and the crash it used to cause)
 
 Entering a war zone killed the runtime within a couple of seconds. The logs in `log/` pin it
 precisely: across every session there, `Zone: conflict` was only ever reached in the two runs that
@@ -614,11 +658,13 @@ is the way to actually use it, if the budget above ever allows a third pool.
 > dies, halve `*mod-city-war-pool6-count*` / `*mod-city-war-pool4-count*` first — that isolates
 > "too much of everything" from a specific bad actor in two runs.
 
-## 10. Change log
+## 10. Texture pack
 
-| Area | Change |
-|---|---|
-| Texture pack (2026-10-02) | `blue-kg-vehicles-textures-v1.0.0.zip` rebuilt from the current `custom_assets/jak2/texture_replacements/_all/` (10 PNGs, unchanged since the pack published from the mother repository) with `package_texture_pack.py --from-source`, committed under `docs/modding/current_mod/texture_packs/`, and registered in `index.json`: download URL and website now on this repository, SHA-256 `11f0e0fe...92d3`. The cover inside the zip is now Blue Krimzon Guard's `mod_cover.png`. The same archive ships with Blue Krimzon Guard and the other city mod. `release.yml` attaches it to the next release and rewrites its URL with the real tag. |
+`docs/modding/current_mod/texture_packs/blue-kg-vehicles-textures-v1.0.0.zip` (registered in
+`index.json`) recolors the guard bikes and Hellcats blue: an optional texture pack of the launcher,
+built from `custom_assets/jak2/texture_replacements/_all/` (10 PNGs) of the former Blue Krimzon Guard
+mod with `package_texture_pack.py --from-source`. A texture pack applies whatever the mode, so it is
+not part of the mod's code.
 
 ---
 *(AI-assisted)*

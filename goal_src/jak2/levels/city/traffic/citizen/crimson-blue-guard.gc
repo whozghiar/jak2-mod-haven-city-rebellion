@@ -154,7 +154,7 @@
   0
   (none))
 
-(defun crimson-blue-guard-wear-red-clips ((this crimson-blue-guard))
+(defun crimson-blue-guard-wear-red-clips ((this crimson-guard))
   "Called by init-enemy! right after initialize-skeleton: the blue guard plays the red guard's
    clips. Its draw takes crimson-guard-ag, found in the guard's own level (every DGO that carries
    crimson-blue-guard-ag carries crimson-guard-ag), as the art group its clips are looked up in,
@@ -347,7 +347,7 @@
    Stops early if the guard is no longer dying (pooled again). The guard is looked up from the
    parent pointer after each suspend: its process heap can be compacted meanwhile, which moves it.
    Returns nothing."
-  (let ((guard (the-as crimson-blue-guard (ppointer->process (-> self parent))))
+  (let ((guard (the-as crimson-guard (ppointer->process (-> self parent))))
         (pos (new 'stack-no-clear 'vector))
         (frames (max 2 (the int (/ (the float (-> death-default timer)) (-> *display* time-factor)))))
         (frame 0)
@@ -366,7 +366,7 @@
           )
         )
       (suspend)
-      (set! guard (the-as crimson-blue-guard (ppointer->process (-> self parent))))
+      (set! guard (the-as crimson-guard (ppointer->process (-> self parent))))
       (+! frame 1)
       )
     (if (and (= frame frames) guard (focus-test? guard dead))
@@ -376,7 +376,7 @@
   (none)
   )
 
-(defun crimson-blue-guard-start-death ((this crimson-blue-guard))
+(defun crimson-blue-guard-start-death ((this crimson-guard))
   "Called by general-event-handler when the guard's effect-control is about to run 'death-default
    (the death clip's 'event-death, through crimson-guard's handler): what the stock death-info
    branch of do-effect does (effect-control.gc), without the death-timer. Runs once, only for a
@@ -1036,4 +1036,149 @@
       )
     )
   (none)
+  )
+
+;; ================================================================================================
+;; crimson-blue-guard-reskin: the blue guard of the Blue guards mode (*mod-city-blue-guards?*).
+;;
+;; A red guard with the blue mesh and nothing else: no squad, no faction rule, no passivity toward
+;; Jak. While the mode is on, every guard of both ambient pools spawns as this type
+;; (traffic-object-spawn, traffic-manager.gc), so the city's guards turn blue and still react to
+;; Jak's crimes, raise the alert, chase, shoot and arrest him exactly as red ones do. Like the other
+;; blue guard it plays the red guard's clips (crimson-blue-guard-wear-red-clips) and dies the red
+;; guard's death with the purple cloud made by hand (crimson-blue-guard-start-death). One rifle guard
+;; in three carries a grenade launcher: it lobs a vehicle-grenade instead of a bolt, one every 2 s
+;; at most (crimson-guard-method-214 below).
+;; ================================================================================================
+
+(deftype crimson-blue-guard-reskin (crimson-guard)
+  ((grenade-launcher?  symbol)      ;; #t when this guard's rifle slot carries the grenade launcher
+   ;; grenade-last-time (the burst rate limit) is crimson-guard's own field (guard.gc)
+   )
+  )
+
+(defmethod init-enemy! ((this crimson-blue-guard-reskin))
+  "Identical to crimson-guard's init-enemy!, except it binds skel-crimson-blue-guard, then plays the
+   red guard's clips (crimson-blue-guard-wear-red-clips) and clears this type's two fields. Every
+   stat, animation index and nav setting is the red guard's."
+  (initialize-skeleton
+    this
+    (the-as skeleton-group (art-group-get-by-name *level* "skel-crimson-blue-guard" (the-as (pointer uint32) #f)))
+    (the-as pair 0)
+    )
+  (crimson-blue-guard-wear-red-clips this)
+  (set! (-> this joint) (new 'process 'joint-mod (joint-mod-mode joint-set*-world) this 4))
+  (set! (-> this info) *crimson-guard-global-info*)
+  (init-enemy-behaviour-and-stats! this *crimson-guard-nav-enemy-info*)
+  (let ((v1-7 (-> this nav)))
+    (set! (-> v1-7 speed-scale) 1.0)
+    )
+  0
+  (set! (-> this draw lod-set lod 0 dist) 143360.0)
+  (set! (-> this draw lod-set lod 1 dist) 491520.0)
+  (set! (-> this anim-shuffle) 5)
+  (set! (-> this anim-walk) 5)
+  (set! (-> this speed-walk) 12288.0)
+  (set! (-> this dist-walk-anim) 12288.0)
+  (set! (-> this dist-run-anim) 34078.72)
+  (set! (-> this anim-run) 6)
+  (set! (-> this speed-run) 49152.0)
+  (set! (-> this anim-get-up-front) 33)
+  (set! (-> this anim-get-up-back) 34)
+  (set! (-> this l-control) (new 'process 'lightning-control (-> *lightning-spec-id-table* 13) this 0.0))
+  (set! (-> this l-control state points-to-draw) 0)
+  (set! (-> this water-anim) -1)
+  (set! (-> this minimap) #f)
+  (set! (-> this grenade-launcher?) #f)
+  (set! (-> this grenade-last-time) 0)
+  (none)
+  )
+
+(defmethod citizen-init! ((this crimson-blue-guard-reskin))
+  "Stock crimson-guard initialization (guard-type, collide-spec, hit-points and alert reaction all
+   the parent's, so it behaves exactly like a red guard), with the blue minimap frustum icon claimed
+   first (the parent only adds the red one while `minimap` is #f), then this guard's grenade
+   launcher rolled (1 in 3)."
+  (if (not (-> this minimap))
+      (set! (-> this minimap)
+            (add-icon! *minimap* this (the-as uint (minimap-class blue-guard-frustum)) (the-as int #f) (the-as vector #t) 0)
+            )
+      )
+  ((method-of-type crimson-guard citizen-init!) this)
+  (set! (-> this grenade-launcher?) (zero? (rand-vu-int-count 3)))
+  (set! (-> this grenade-last-time) 0)
+  (none)
+  )
+
+(defmethod crimson-guard-method-214 ((this crimson-blue-guard-reskin))
+  "Fire one shot. Stock straight `guard-shot` bolt unless this guard carries the grenade launcher,
+   in which case it lobs a `vehicle-grenade` on a ballistic arc toward the predicted target
+   position. Grenades are rate-limited: the stock `gun-shoot` burst is hardcoded to four shots, so
+   without a cooldown one engagement would throw four grenades. Shots suppressed by the cooldown
+   fire nothing at all -- the shoot animation still plays, which reads as the launcher reloading."
+  (cond
+    ((and (-> this grenade-launcher?) (time-elapsed? (-> this grenade-last-time) (seconds 2)))
+     (set-time! (-> this grenade-last-time))
+     (let* ((target-pos (-> this target-pos-predict-miss))
+            ;; joint 14 = "blast", the gun barrel tip (see ASSETS in the file header)
+            (muzzle (vector<-cspace! (new 'stack-no-clear 'vector) (-> this node-list data 14)))
+            (traj (new 'stack-no-clear 'traj3d-params))
+            (a1-1 (new 'stack-no-clear 'projectile-init-by-other-params))
+            )
+       (set! (-> traj src quad) (-> muzzle quad))
+       (set! (-> traj dest quad) (-> target-pos quad))
+       (set! (-> traj initial-tilt) 8192.0)
+       (set! (-> traj gravity) 184320.0)
+       (set! (-> a1-1 ent) (-> this entity))
+       (set! (-> a1-1 charge) 1.0)
+       (set! (-> a1-1 options) (projectile-options))
+       (set! (-> a1-1 notify-handle) (process->handle this))
+       (set! (-> a1-1 owner-handle) (the-as handle #f))
+       (set! (-> a1-1 ignore-handle) (process->handle this))
+       (let* ((gi *game-info*)
+              (atk-id (+ (-> gi attack-id) 1))
+              )
+         (set! (-> gi attack-id) atk-id)
+         (set! (-> a1-1 attack-id) atk-id)
+         )
+       (set! (-> a1-1 timeout) (seconds 4))
+       (set! (-> a1-1 pos quad) (-> muzzle quad))
+       (cond
+         ((traj3d-calc-initial-velocity-using-tilt traj)
+          (set! (-> a1-1 vel quad) (-> traj initial-velocity quad))
+          )
+         (else
+           ;; no solution for the requested tilt (target too far / straight overhead): fall back to
+           ;; a plain lobbed throw along the line of fire so the guard still shoots something.
+           (let ((dir (vector-! (new 'stack-no-clear 'vector) target-pos muzzle)))
+             (vector-normalize! dir 102400.0)
+             (+! (-> dir y) 40960.0)
+             (set! (-> a1-1 vel quad) (-> dir quad))
+             )
+           )
+         )
+       (spawn-projectile vehicle-grenade a1-1 this *default-dead-pool*)
+       )
+     )
+    ((-> this grenade-launcher?)
+     ;; launcher on cooldown -- the animation plays, no projectile leaves the muzzle.
+     0
+     )
+    (else
+      ((method-of-type crimson-guard crimson-guard-method-214) this)
+      )
+    )
+  0
+  (none)
+  )
+
+(defmethod general-event-handler ((this crimson-blue-guard-reskin) (arg0 process) (arg1 int) (arg2 symbol) (arg3 event-message-block))
+  "crimson-guard's handler, except for the effect-control's 'death-default, asked before each effect
+   (ecf0, crimson-blue-guard-wear-red-clips): the red guard's death would set the death-timer, which
+   crashes the generic renderer on this build-actor model, so the guard makes the cloud by hand
+   (crimson-blue-guard-start-death) and the stock effect is skipped."
+  (if (and (= arg2 'effect-control) (= (-> arg3 param 0) 'death-default))
+      (crimson-blue-guard-start-death this)
+      ((method-of-type crimson-guard general-event-handler) this arg0 arg1 arg2 arg3)
+      )
   )
