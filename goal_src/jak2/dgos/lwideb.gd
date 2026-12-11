@@ -9,6 +9,7 @@
   "cara-ag.go"
   "citizen-norm-rider-ag.go"
   "crimson-bike-ag.go"
+  "crimson-bike-blue-ag.go"
   "bikea-ag.go"
   "lwideb.go"
  ))

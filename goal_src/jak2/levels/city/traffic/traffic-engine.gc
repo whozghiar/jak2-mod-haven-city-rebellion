@@ -551,7 +551,10 @@
                  (cond
                    ((or (= gp-0 (traffic-type crimson-guard-0))
                         (= gp-0 (traffic-type crimson-guard-1))
-                        (= gp-0 (traffic-type crimson-guard-2)))
+                        (= gp-0 (traffic-type crimson-guard-2))
+                        ;; MOD haven-city-rebellion: the guard vehicles too, red or blue
+                        (= gp-0 (traffic-type guard-bike))
+                        (= gp-0 (traffic-type hellcat)))
                     ;; Blue Crimson Guard mod: an optional city-mode library may want a specific
                     ;; faction out of the id-parity guard pool (all-blue for City Peaceful; City
                     ;; Insurrection bakes faction at spawn so it just takes the next). Default is

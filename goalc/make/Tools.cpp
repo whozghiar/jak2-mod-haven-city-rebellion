@@ -609,7 +609,8 @@ PackJak3VagsTool::PackJak3VagsTool() : Tool("pack-jak3-vags") {}
  * in: Jak 3's VAGDIR.AYB, then one or more of Jak 3's language wads (VAGWAD.ENG first, the
  * fallback). arg: the lines, by name (grds101a ...). out: the Jak 2 directory (VAGDIRM.AYB), then
  * a wad per language (VAGWADM.<language>): from Jak 3's wad of the same language when it is an
- * input, else from the first.
+ * input, else from the first. A line has one start sector in every language, so each takes the
+ * room of its longest language in every wad (the overlord reads its size from its own header).
  * Jak 3's directory: a 16 byte header (count at 12), then a 64-bit entry per line: name (42 bits),
  * stereo (bit 42), international (bit 43), sample rate index (44-47), start in 32 KB pages (48-63);
  * a line is its VAG header (0x30 bytes, data size at 12, sample rate at 16) and its ADPCM data.
@@ -660,41 +661,46 @@ bool PackJak3VagsTool::run(const ToolInput& task, const PathMap&) {
   std::vector<u8> out_dir(4 + names.size() * 16, 0);
   u32 n = (u32)names.size();
   memcpy(out_dir.data(), &n, 4);
+  // each output language's source wad
+  std::vector<fs::path> srcs;
   for (size_t w = 1; w < task.output.size(); w++) {
     auto lang = fs::path(task.output.at(w)).extension().string();
-    auto src = src_wads.count(lang) ? src_wads.at(lang) : fs::path(fallback);
-    std::vector<u8> wad;
-    for (size_t i = 0; i < names.size(); i++) {
-      auto it = entries.find(names[i]);
-      if (it == entries.end()) {
-        throw std::runtime_error(fmt::format("[pack-jak3-vags] {} isn't a Jak 3 line", names[i]));
-      }
-      u64 e = it->second;
-      if ((e >> 42) & 3) {
-        throw std::runtime_error(fmt::format("[pack-jak3-vags] {} is stereo or international", names[i]));
-      }
-      size_t start = (size_t)(e >> 48) * kPage;
-      auto header = read_jak3_wad_range(src, start, 0x30);
-      auto line = read_jak3_wad_range(src, start, 0x30 + jak3_vag_header_field(header.data(), 12));
-      strip_jak3_vag_end(line);
-      if (w == 1) {
-        // the directory: 8 characters, space padded, the start sector, mono
-        u8* entry = out_dir.data() + 4 + i * 16;
-        memset(entry, ' ', 8);
-        memcpy(entry, names[i].data(), std::min<size_t>(8, names[i].size()));
-        u32 sector = (u32)(wad.size() / kSector);
-        memcpy(entry + 8, &sector, 4);
-      } else {
-        u32 sector;
-        memcpy(&sector, out_dir.data() + 4 + i * 16 + 8, 4);
-        if (sector * kSector != wad.size()) {
-          throw std::runtime_error("[pack-jak3-vags] a line has another size in another language");
-        }
-      }
-      wad.insert(wad.end(), line.begin(), line.end());
-      wad.resize((wad.size() + kSector - 1) / kSector * kSector, 0);
+    srcs.push_back(src_wads.count(lang) ? src_wads.at(lang) : fs::path(fallback));
+  }
+  std::vector<std::vector<u8>> wads(srcs.size());
+  size_t sector_pos = 0;
+  for (size_t i = 0; i < names.size(); i++) {
+    auto it = entries.find(names[i]);
+    if (it == entries.end()) {
+      throw std::runtime_error(fmt::format("[pack-jak3-vags] {} isn't a Jak 3 line", names[i]));
     }
-    file_util::write_binary_file(file_util::get_file_path({task.output.at(w)}), wad.data(), wad.size());
+    u64 e = it->second;
+    if ((e >> 42) & 3) {
+      throw std::runtime_error(fmt::format("[pack-jak3-vags] {} is stereo or international", names[i]));
+    }
+    // the directory: 8 characters, space padded, the start sector, mono
+    u8* entry = out_dir.data() + 4 + i * 16;
+    memset(entry, ' ', 8);
+    memcpy(entry, names[i].data(), std::min<size_t>(8, names[i].size()));
+    u32 sector = (u32)(sector_pos / kSector);
+    memcpy(entry + 8, &sector, 4);
+    size_t start = (size_t)(e >> 48) * kPage;
+    size_t room = 0;
+    for (size_t w = 0; w < srcs.size(); w++) {
+      auto header = read_jak3_wad_range(srcs[w], start, 0x30);
+      auto line = read_jak3_wad_range(srcs[w], start, 0x30 + jak3_vag_header_field(header.data(), 12));
+      strip_jak3_vag_end(line);
+      wads[w].insert(wads[w].end(), line.begin(), line.end());
+      room = std::max(room, (line.size() + kSector - 1) / kSector * kSector);
+    }
+    sector_pos += room;
+    for (auto& wad : wads) {
+      wad.resize(sector_pos, 0);
+    }
+  }
+  for (size_t w = 0; w < wads.size(); w++) {
+    file_util::write_binary_file(file_util::get_file_path({task.output.at(w + 1)}), wads[w].data(),
+                                 wads[w].size());
   }
   file_util::write_binary_file(file_util::get_file_path({task.output.at(0)}), out_dir.data(),
                                out_dir.size());

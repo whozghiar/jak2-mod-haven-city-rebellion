@@ -76,6 +76,80 @@
   ((crimson-blue-guard-lod0-mg (meters 999999)))
   :bounds (static-spherem 0 0 0 3))
 
+;; ------------------------------------------------------------------------------------------------
+;; The blue guard vehicles: Jak 2's Hellcat and guard bike with their red hull turned blue
+;; (custom_assets/jak2/models/models.jsonc, built by build-actor in game.gp). One lod, no shadow of
+;; their own: mod-city-vehicle-skeleton gives them the stock model's.
+;; ------------------------------------------------------------------------------------------------
+
+(def-art-elt hellcat-blue-ag hellcat-blue-lod0-jg 0)
+(def-art-elt hellcat-blue-ag hellcat-blue-lod0-mg 1)
+(def-art-elt hellcat-blue-ag hellcat-blue-idle-ja 2)
+(def-art-elt crimson-bike-blue-ag crimson-bike-blue-lod0-jg 0)
+(def-art-elt crimson-bike-blue-ag crimson-bike-blue-lod0-mg 1)
+(def-art-elt crimson-bike-blue-ag crimson-bike-blue-idle-ja 2)
+
+(defskelgroup skel-hellcat-blue hellcat-blue hellcat-blue-lod0-jg hellcat-blue-idle-ja
+              ((hellcat-blue-lod0-mg (meters 999999)))
+              :bounds (static-spherem 0 0 0 6.8)
+              :origin-joint-index 3
+              )
+
+(defskelgroup skel-guard-bike-blue crimson-bike-blue crimson-bike-blue-lod0-jg crimson-bike-blue-idle-ja
+              ((crimson-bike-blue-lod0-mg (meters 999999)))
+              :bounds (static-spherem 0 0 0 3.4)
+              )
+
+(defun mod-city-vehicle-blue? ((v process))
+  "Is v a guard vehicle drawn with a blue model (hellcat-blue, crimson-bike-blue)? The color is
+   chosen once, when the traffic builds the vehicle (mod-city-vehicle-skeleton), and its draw keeps
+   the art group of that model. Returns #t or #f."
+  (let ((ag (the-as art-group (and v (type-type? (-> v type) process-drawable) (-> (the-as process-drawable v) draw art-group)))))
+    (the-as symbol (and ag
+                        (or (string= (-> ag name) "hellcat-blue") (string= (-> ag name) "crimson-bike-blue"))
+                        )
+            )
+    )
+  )
+
+(defun mod-city-vehicle-skeleton ((this process-drawable) (stock string) (blue string) (blue? symbol))
+  "Set up a guard vehicle's skeleton, in place of its stock initialize-skeleton: the stock skeleton
+   group named stock, or, with blue? #t, the blue one named blue. The blue model has one lod, drawn
+   at every distance (the stock model's three take its place in the lod-set), and the stock art
+   group's shadow (slot 4 of hellcat-ag and crimson-bike-ag, the same joints). Without the blue art
+   in a loaded level, the stock skeleton. Returns nothing."
+  (let ((blue-skel (if blue? (art-group-get-by-name *level* blue (the-as (pointer uint32) #f)))))
+    (cond
+      (blue-skel
+        (initialize-skeleton this (the-as skeleton-group blue-skel) (the-as pair 0))
+        (let ((lods (-> this draw lod-set)))
+          (set! (-> lods lod 1 geo) (-> lods lod 0 geo))
+          (set! (-> lods lod 2 geo) (-> lods lod 0 geo))
+          (set! (-> lods lod 0 dist) 81920.0)
+          (set! (-> lods lod 1 dist) 163840.0)
+          (set! (-> lods lod 2 dist) 4095996000.0)
+          (set! (-> lods max-lod) 2)
+          )
+        (let* ((stock-skel (the-as skeleton-group (art-group-get-by-name *level* stock (the-as (pointer uint32) #f))))
+               (stock-ag (the-as art-group (and stock-skel (art-group-get-by-name *level* (-> stock-skel art-group-name) (the-as (pointer uint32) #f)))))
+               )
+          (when (and stock-ag (> (-> stock-ag length) 4) (-> stock-ag data 4) (= (-> stock-ag data 4 type) shadow-geo))
+            (set! (-> this draw shadow) (the-as shadow-geo (-> stock-ag data 4)))
+            )
+          )
+        )
+      (else
+        (initialize-skeleton
+          this
+          (the-as skeleton-group (art-group-get-by-name *level* stock (the-as (pointer uint32) #f)))
+          (the-as pair 0)
+          )
+        )
+      )
+    )
+  (none)
+  )
+
 (defbehavior crimson-blue-guard-rider-event-handler crimson-blue-guard-rider ((arg0 process) (arg1 int) (arg2 symbol) (arg3 event-message-block))
   (case arg2
     (('knocked-off)
@@ -143,10 +217,36 @@
       (logclear! (-> self draw status) (draw-control-status no-draw)))
   :code sleep-code)
 
+(defun crimson-blue-guard-cool-envmap ((dc draw-control))
+  "Give the blue model's metal reflection a cool white tint. build-actor writes the same envmap
+   tint into every model it makes, an orange (255, 161, 102) taken from a stock model, which drew a
+   red sheen on the blue armor. dc: the draw-control of a process drawing the blue model. The tint
+   is written into the model's own art (the merc-ctrl of each lod, shared by every blue guard and
+   blue pilot, all built from crimson-blue-guard-ag), so writing it again changes nothing.
+   Returns nothing."
+  (dotimes (i (+ (-> dc lod-set max-lod) 1))
+    (let ((ctrl (the-as merc-ctrl (-> dc lod-set lod i geo))))
+      (when (and ctrl (= (-> ctrl type) merc-ctrl))
+        (dotimes (e (the-as int (-> ctrl header effect-count)))
+          (let ((info (-> ctrl effect e extra-info)))
+            (when (and (logtest? (-> ctrl effect e effect-usage) 1) info (nonzero? (-> info envmap-tint-offset)))
+              (set! (-> (the-as mei-envmap-tint (+ (the-as uint info) (* (-> info envmap-tint-offset) 16))) tint)
+                    (new 'static 'rgba :r 168 :g 180 :b 200 :a 128)
+                    )
+              )
+            )
+          )
+        )
+      )
+    )
+  (none)
+  )
+
 (defmethod vehicle-rider-method-32 ((this crimson-blue-guard-rider) (arg0 traffic-object-spawn-params))
   (initialize-skeleton this
                        (the-as skeleton-group (art-group-get-by-name *level* "skel-crimson-blue-guard-rider" (the-as (pointer uint32) #f)))
                        (the-as pair 0))
+  (crimson-blue-guard-cool-envmap (-> this draw))
   (logior! (-> this flags) 9)
   (set! (-> this draw lod-set lod 0 dist) 122880.0)
   (set! (-> this draw lod-set lod 1 dist) 286720.0)
@@ -166,7 +266,9 @@
    (footsteps, the death clip's 'event-death) never run. ecf0 makes the effect-control ask the
    guard ('effect-control) before each effect, so the guard can answer 'death-default itself
    (general-event-handler). Returns nothing. Side effects: the draw-control's art-group, an
-   effect-control on the process heap (init time, before the heap is shrunk)."
+   effect-control on the process heap (init time, before the heap is shrunk). Also tints the blue
+   model's metal reflection (crimson-blue-guard-cool-envmap)."
+  (crimson-blue-guard-cool-envmap (-> this draw))
   (let ((dir (-> this level art-group))
         (red (the-as art-group #f))
         )

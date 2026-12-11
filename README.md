@@ -17,14 +17,16 @@ A blue guard faction in Jak 2's Haven City, in three modes that were mods of the
 - **Repository:** [`whozghiar/jak2-mod-haven-city-rebellion`](https://github.com/whozghiar/jak2-mod-haven-city-rebellion), created from the modding base [`whozghiar/jak-project`](https://github.com/whozghiar/jak-project)
 
 ## Key Features
-- **Blue guards:** every guard in the city is blue, pilots included, and acts as the red guards do.
-- **Peaceful city:** blue squads patrol beside the red guards and never join an alert against you.
-- **Rebellion:** the Baron's red guards and the blue rebels wage war in the districts you pick, to the music you pick.
-- **Blue guards' voices:** with Jak 3 installed in the OpenGOAL Launcher, the blue guards speak with the Freedom League's voices, copied from your own Jak 3.
+- **Blue guards:** every guard in the city is blue, guard bikes, Hellcats and their pilots included, and acts as the red guards do.
+- **Peaceful city:** blue squads patrol beside the red guards and never join an alert against you; the guard bikes and Hellcats are blue.
+- **Rebellion:** the Baron's red guards and the blue rebels wage war in the districts you pick, on foot and in guard bikes and Hellcats of both colors, while a few citizens run for cover. The war has its own music, which you pick; the city's music comes back when you leave Rebellion.
+- **Blue guards' voices:** with Jak 3 installed in the OpenGOAL Launcher, the blue guards speak with the Freedom League's voices in your game's language, copied from your own Jak 3.
 
 | Blue guards | Peaceful city |
 |---|---|
 | ![Blue guards in the Industrial section](docs/img/mod/blue-guards.jpg) | ![A blue squad in the Industrial section](docs/img/mod/peaceful-squad.jpg) |
+
+![A blue Hellcat and its blue pilot](docs/img/mod/blue-hellcat.jpg)
 
 ![The Industrial section at war](docs/img/mod/war-60-guards.jpg)
 
@@ -43,8 +45,6 @@ Press <img src="docs/img/buttons/l3.svg" alt="L3" height="22"> + <img src="docs/
    ```
 3. Go to the **Mods** tab, locate **Haven City Rising Resistance**, and click **Install**.
 4. Select your clean PS2 game ISO when prompted. The launcher will automatically extract assets and launch the game!
-
-An optional texture pack in each release paints the guard bikes and Hellcats blue.
 
 ### Option B — Manual Installation from GitHub Releases
 1. Download the pre-built package for your operating system from the [Releases](https://github.com/whozghiar/jak2-mod-haven-city-rebellion/releases) tab (`windows-haven-city-rebellion-v*.zip` or `linux-haven-city-rebellion-v*.zip`).
@@ -83,7 +83,7 @@ task build-release-game
 ```
 
 ### 3. Asset Extraction
-- **Status:** Required. The blue guard's model is made from your Jak 2 disc and the Jak 3 voices are copied from your Jak 3 disc when you have it (games extracted in `iso_data/`). Run it once, and again after `models.jsonc` changes, then compile with `(make-group "iso" :force #t)`.
+- **Status:** Required. The blue guard and the blue guard vehicles are made from your Jak 2 disc, and the Jak 3 voices of each language are copied from your Jak 3 disc when you have it (games extracted in `iso_data/`). Run it once, and again after `models.jsonc` changes, then compile with `(make-group "iso" :force #t)`.
 ```bash
 task modding-models -- --game jak2
 task extract

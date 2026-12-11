@@ -1517,11 +1517,9 @@
   )
 
 (defmethod init-skel-and-rigid-body ((this guard-bike))
-  (initialize-skeleton
-    this
-    (the-as skeleton-group (art-group-get-by-name *level* "skel-guard-bike" (the-as (pointer uint32) #f)))
-    (the-as pair 0)
-    )
+  ;; MOD haven-city-rebellion: the stock skeleton, or the blue guard bike when the mode wants it
+  ;; (*mod-city-guard-vehicle-skeleton-hook*, traffic-h.gc)
+  (*mod-city-guard-vehicle-skeleton-hook* this "skel-guard-bike" "skel-guard-bike-blue")
   (alloc-and-init-rigid-body-control this *guard-bike-constants*)
   (set-info (-> this turret) *guard-bike-turret-control-info*)
   (set! (-> this turret-jm) (new 'process 'joint-mod-rotate-local this (-> this turret info joint-index) #t))

@@ -146,11 +146,16 @@
 (define-extern *mod-city-guard-search-trans-hook* (function crimson-guard symbol))
 ;; #t => keep this guard-vs-guard traffic-target instead of clearing it (crimson-guard-method-220)
 (define-extern *mod-city-keep-guard-target-hook* (function process-focusable symbol))
-;; rider type spawned for guard vehicles (crimson-guard-rider vs crimson-blue-guard-rider)
-(define-extern *mod-city-guard-rider-type-hook* (function type))
-;; minimap-class a guard vehicle registers its icon with, so the dot on the minimap matches
-;; whoever the rider-type hook above put in the cockpit (`guard` 14 vs `blue-guard` 72)
-(define-extern *mod-city-guard-vehicle-icon-hook* (function uint))
+;; rider type spawned for a guard vehicle, by its color (arg: the vehicle; crimson-guard-rider vs
+;; crimson-blue-guard-rider)
+(define-extern *mod-city-guard-rider-type-hook* (function process type))
+;; minimap-class a guard vehicle registers its icon with, so the dot on the minimap matches its
+;; color (arg: the vehicle; `guard` 14 vs `blue-guard` 72)
+(define-extern *mod-city-guard-vehicle-icon-hook* (function process uint))
+;; skeleton of a guard vehicle being built, the stock model or the blue one (args: the vehicle, the
+;; stock skeleton group's name, the blue one's): called by the Hellcat's and the guard bike's
+;; init-skel-and-rigid-body in place of their initialize-skeleton
+(define-extern *mod-city-guard-vehicle-skeleton-hook* (function process-drawable string string none))
 ;; #t => block alert triggered by citizen being attacked/killed (arg: citizen)
 (define-extern *mod-city-citizen-alert-blocked-hook* (function citizen symbol))
 ;; #t => block the CITY-WIDE alert a guard vehicle raises when Jak attacks it (arg: the vehicle).

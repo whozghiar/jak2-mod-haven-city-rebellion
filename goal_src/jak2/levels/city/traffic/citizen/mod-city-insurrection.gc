@@ -242,6 +242,10 @@
 ;; inv-density-factor: spawn spacing multiplier. Retail city is 5.0, the engine's own "dense"
 ;; preset is 1.25 (traffic-engine.gc). Lower packs guards tighter along each nav segment.
 (define *mod-city-war-density* 1.25)
+;; in the war zone, of each of the three civilian types (citizen-norm-1, citizen-chick, citizen-fat)
+(define *mod-city-war-citizen-count* 2)
+;; in the war zone, of guard bikes and of Hellcats, half blue and half red
+(define *mod-city-war-vehicle-count* 5)
 
 (defun mod-city-insurrection-shape-guard-pools ((engine traffic-engine) (zone symbol))
   "Size the ambient crimson-guard pools for Jak's current `zone` under City Insurrection.
@@ -264,8 +268,9 @@
      (set! (-> engine object-type-info-array 6 target-count) *mod-city-war-pool6-count*)
      (set! (-> engine object-type-info-array 7 want-count) 0)
      (set! (-> engine object-type-info-array 7 target-count) 0)
+     ;; a few citizens, who flee (mod-city-war-scan), no metal head, no civilian vehicle
      (dotimes (i 4)
-       (set! (-> engine object-type-info-array i want-count) 0)
+       (set! (-> engine object-type-info-array i want-count) (if (< i 3) *mod-city-war-citizen-count* 0))
        )
      (dotimes (i 3)
        (set! (-> engine object-type-info-array (+ i 8) want-count) 0)
@@ -273,6 +278,9 @@
      (dotimes (i 9)
        (set! (-> engine object-type-info-array (+ i 11) want-count) 0)
        )
+     ;; guard bikes and Hellcats of both sides, fighting each other (mod-city-war-scan)
+     (set! (-> engine object-type-info-array (traffic-type guard-bike) want-count) *mod-city-war-vehicle-count*)
+     (set! (-> engine object-type-info-array (traffic-type hellcat) want-count) *mod-city-war-vehicle-count*)
      (set! (-> engine inv-density-factor) *mod-city-war-density*)
      )
     (('blue)
@@ -415,22 +423,23 @@
     )
   )
 
+(defun mod-city-faction-blue? ((p process))
+  "Is p on the blue side: a crimson-blue-guard, or a guard vehicle drawn blue
+   (mod-city-vehicle-blue?, crimson-blue-guard.gc)? Returns #t or #f."
+  (or (type-type? (-> p type) crimson-blue-guard) (mod-city-vehicle-blue? p))
+  )
+
 (defun mod-city-get-from-inactive-by-faction ((this traffic-tracker) (ttype traffic-type) (want-blue? symbol))
-  "Find an inactive guard of type `ttype` matching `want-blue?`. If found, pull it and decrement
-   reserve-count and inactive-count, exactly like get-from-inactive-by-type. If none of the preferred
-   faction is found, fall back to stock get-from-inactive-by-type."
+  "Find an inactive guard or guard vehicle of type `ttype` matching `want-blue?`
+   (mod-city-faction-blue?). If found, pull it and decrement reserve-count and inactive-count,
+   exactly like get-from-inactive-by-type. If none of the preferred faction is found, fall back to
+   stock get-from-inactive-by-type."
   (let* ((engine (-> this traffic))
          (info (-> engine object-type-info-array ttype)))
     (dotimes (i (-> info inactive-count))
       (let* ((h (-> info array i))
              (p (handle->process h)))
-        (when (and p
-                   (if want-blue?
-                       (type-type? (-> p type) crimson-blue-guard)
-                       (and (type-type? (-> p type) crimson-guard)
-                            (not (type-type? (-> p type) crimson-blue-guard)))
-                       )
-                   )
+        (when (and p (= (not want-blue?) (not (mod-city-faction-blue? p))))
           (let ((last-idx (+ (-> info inactive-count) -1)))
             (set! (-> info array i) (-> info array last-idx))
             (+! (-> info inactive-count) -1)
@@ -474,6 +483,24 @@
       (else
        (mod-city-get-from-inactive-by-faction this ttype #f)
        )
+      )
+    )
+  )
+
+;; the next guard vehicle's side in the war zone, flipped at each activation
+(define *mod-city-war-next-blue-vehicle?* #f)
+
+(defun mod-ins-vehicle-activate ((this traffic-tracker) (ttype traffic-type))
+  "Pick the next inactive guard vehicle (guard bike or Hellcat) of type ttype, by its color: in the
+   war zone blue and red in turn, in the Slums blue, elsewhere red. Returns its handle (another
+   color's when none of this one is inactive)."
+  (mod-city-get-from-inactive-by-faction
+    this
+    ttype
+    (case (city-get-current-zone)
+      (('conflict) (set! *mod-city-war-next-blue-vehicle?* (not *mod-city-war-next-blue-vehicle?*)))
+      (('blue) #t)
+      (else #f)
       )
     )
   )
@@ -559,12 +586,15 @@
 (define *mod-city-war-music-time* (the-as time-frame 0))
 
 (defun mod-city-war-music-stop ()
-  "Emergency / clean shutdown of war music and volume override."
-  (when (!= *mod-city-war-music-state* 'idle)
-    (remove-setting! 'music)
-    (remove-setting! 'music-volume)
-    (set! *mod-city-war-music-state* 'idle)
+  "Stop the war music now: the city's own music comes back at full volume. The music settings
+   belong to the traffic manager, whose update set them (mod-city-war-music-update): they are
+   removed from it by name, since remove-setting! would remove only the calling process's, and the
+   Mods menu calls this from its own process. Returns nothing."
+  (when (and *traffic-manager* (!= *mod-city-war-music-state* 'idle))
+    (remove-setting *setting-control* *traffic-manager* 'music)
+    (remove-setting *setting-control* *traffic-manager* 'music-volume)
     )
+  (set! *mod-city-war-music-state* 'idle)
   (none)
   )
 
@@ -676,11 +706,20 @@
         (deactivate-by-type engine (traffic-type crimson-guard-1))
         (deactivate-by-type engine (traffic-type crimson-guard-2))
 
-        ;; 4. Kill all inactive non-combatants immediately to free *default-dead-pool* memory
+        ;; 4. Kill the inactive non-combatants immediately to free *default-dead-pool* memory, but
+        ;;    the war zone's few citizens and its guard vehicles of both sides (twice the count, as
+        ;;    the pool's colors are mixed)
         (dotimes (i 21)
           (when (or (< i 4) (and (>= i 8) (< i 11)) (>= i 11))
-            (let ((info (-> engine object-type-info-array i)))
-              (while (> (-> info inactive-count) 0)
+            (let ((info (-> engine object-type-info-array i))
+                  (keep (cond
+                          ((< i 3) *mod-city-war-citizen-count*)
+                          ((or (= i (traffic-type guard-bike)) (= i (traffic-type hellcat))) (* 2 *mod-city-war-vehicle-count*))
+                          (else 0)
+                          )
+                        )
+                  )
+              (while (> (-> info inactive-count) keep)
                 (let* ((h (get-from-inactive-by-type
                             (-> engine tracker-array (-> info tracker-index))
                             (the-as traffic-type i)
@@ -775,6 +814,96 @@
   (none)
   )
 
+;; ------------------------------------------------------------------------------------------------
+;; 2d. The war zone's guard vehicles and citizens
+;; ------------------------------------------------------------------------------------------------
+
+;; last mod-city-war-scan, in base-clock frames
+(define *mod-city-war-scan-time* (the-as time-frame 0))
+;; how far a guard vehicle looks for a guard of the other side (40 m)
+(define *mod-city-war-vehicle-range* 163840.0)
+;; how close a guard makes a citizen flee (40 m)
+(define *mod-city-war-panic-range* 163840.0)
+
+(defun mod-city-war-scan ((engine traffic-engine))
+  "In the war zone, twice a second: each guard vehicle with no live foe takes the nearest guard of
+   the other side within *mod-city-war-vehicle-range* as its pursuit target (a blue vehicle a red
+   guard, a red one a blue guard), which the stock pursuit then chases and shoots
+   (vehicle-guard-method-150: a target that is not Jak is always in sight); with none in range, a
+   vehicle whose foe went down ends its pursuit. A vehicle that chases Jak or that Jak drives is left
+   alone. Each citizen near a guard (*mod-city-war-panic-range*) panics and runs away from him (the
+   civilian's 'panic event). Returns nothing."
+  (let ((now (-> *display* base-clock frame-counter)))
+    (when (>= (- now *mod-city-war-scan-time*) (seconds 0.5))
+      (set! *mod-city-war-scan-time* now)
+      ;; guard vehicles
+      (dotimes (n 2)
+        (let* ((ttype (if (zero? n) (traffic-type guard-bike) (traffic-type hellcat)))
+               (tracker (-> engine tracker-array (-> engine object-type-info-array ttype tracker-index)))
+               )
+          (dotimes (k (the-as int (-> tracker active-object-count)))
+            (when (= (-> tracker active-object-type-list k) ttype)
+              (let ((v (the-as vehicle-guard (handle->process (-> tracker active-object-list k)))))
+                (when (and v
+                           (not (focus-test? v dead inactive))
+                           (not (logtest? (-> v flags) (rigid-body-object-flag player-driving)))
+                           )
+                  (let ((foe (the-as process-focusable (handle->process (-> v pursuit-target)))))
+                    (when (or (not foe) (and (!= foe *target*) (focus-test? foe dead inactive)))
+                      (let ((new-foe (find-nearest-enemy-guard v (not (mod-city-vehicle-blue? v)) *mod-city-war-vehicle-range*)))
+                        (cond
+                          (new-foe
+                            (set! (-> v pursuit-target) (process->handle new-foe))
+                            (set! (-> (the-as traffic-target-status (&-> v traffic-target-status)) handle)
+                                  (process->handle new-foe)
+                                  )
+                            (logior! (-> v flags) (rigid-body-object-flag alert))
+                            )
+                          (foe
+                            (send-event v 'end-pursuit)
+                            (set! (-> v pursuit-target) (the-as handle #f))
+                            )
+                          )
+                        )
+                      )
+                    )
+                  )
+                )
+              )
+            )
+          )
+        )
+      ;; citizens
+      (dotimes (ttype 3)
+        (let ((tracker (-> engine tracker-array (-> engine object-type-info-array ttype tracker-index))))
+          (dotimes (k (the-as int (-> tracker active-object-count)))
+            (when (= (-> tracker active-object-type-list k) ttype)
+              (let ((c (the-as process-focusable (handle->process (-> tracker active-object-list k)))))
+                (when (and c (not (focus-test? c dead inactive)))
+                  (let ((guard (the-as process-focusable (or (find-nearest-enemy-guard c #f *mod-city-war-panic-range*)
+                                   (find-nearest-enemy-guard c #t *mod-city-war-panic-range*)
+                                   ))
+                               )
+                        )
+                    (when guard
+                      (let ((danger (new 'stack-no-clear 'sphere)))
+                        (set! (-> danger quad) (-> guard root trans quad))
+                        (set! (-> danger r) 40960.0)
+                        (send-event c 'panic danger)
+                        )
+                      )
+                    )
+                  )
+                )
+              )
+            )
+          )
+        )
+      )
+    )
+  (none)
+  )
+
 (defun mod-city-insurrection-update-traffic ((this traffic-manager))
   "*mod-city-traffic-update-hook* impl -- per-frame City Insurrection traffic shaping, from
    traffic-manager::update BEFORE kill-excess-once / spawn-all.
@@ -806,6 +935,7 @@
               )
             (when (= zone 'conflict)
               (set! (-> this fast-spawn) #t)
+              (mod-city-war-scan engine)
               )
             (when (!= zone *mod-city-guard-zone*)
               (set! *mod-city-guard-zone* zone)

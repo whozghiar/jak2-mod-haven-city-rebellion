@@ -28,6 +28,7 @@
 (define-extern mod-ins-keep-guard-target? (function process-focusable symbol))
 (define-extern mod-ins-guard-activated? (function crimson-guard traffic-object-spawn-params symbol))
 (define-extern mod-ins-guard-activate (function traffic-tracker traffic-type handle))
+(define-extern mod-ins-vehicle-activate (function traffic-tracker traffic-type handle))
 
 ;; hook implementations pulled from mod-city-peaceful.gc (registered before this file in game.gp)
 (define-extern mod-pea-guard-activate (function traffic-tracker traffic-type handle))
@@ -49,10 +50,17 @@
   )
 
 (defun mod-city-guard-activate ((this traffic-tracker) (ttype traffic-type))
-  "*mod-city-guard-activate-hook*: which inactive guard process the traffic sends out next.
-   City Insurrection: its faction balance; City Peaceful: a blue one first, for its squads; both
-   off: the stock pick, the next inactive process of this type."
+  "*mod-city-guard-activate-hook*: which inactive guard or guard vehicle process the traffic sends
+   out next. City Insurrection: its faction balance; City Peaceful: a blue guard first, for its
+   squads; otherwise, and for the guard vehicles outside City Insurrection: the stock pick, the
+   next inactive process of this type."
   (cond
+    ((or (= ttype (traffic-type guard-bike)) (= ttype (traffic-type hellcat)))
+     (if *mod-city-insurrection?*
+         (mod-ins-vehicle-activate this ttype)
+         (get-from-inactive-by-type this ttype)
+         )
+     )
     (*mod-city-insurrection?* (mod-ins-guard-activate this ttype))
     (*mod-city-peaceful?* (mod-pea-guard-activate this ttype))
     (else (get-from-inactive-by-type this ttype))
@@ -108,22 +116,45 @@
 
 ;; --- City Peaceful dispatch (flag-guarded so a toggle-off is exactly the stock behaviour) ------
 
-(defun mod-city-pea-guard-rider-type ()
-  "*mod-city-guard-rider-type-hook*: blue guard vehicle rider when City Peaceful is active; stock red otherwise."
-  (if *mod-city-peaceful?*
+(defun mod-city-guard-rider-type ((v process))
+  "*mod-city-guard-rider-type-hook*: the pilot of guard vehicle v, of its color. A blue vehicle
+   gets a crimson-blue-guard-rider, except in the Blue guards mode, where the stock rider wears the
+   blue model itself (vehicle-rider.gc); a red one the stock crimson-guard-rider."
+  (if (and (mod-city-vehicle-blue? v) (not *mod-city-blue-guards?*))
       crimson-blue-guard-rider
       crimson-guard-rider
       )
   )
 
-(defun mod-city-pea-guard-vehicle-icon ()
-  "*mod-city-guard-vehicle-icon-hook*: blue minimap dot for guard vehicles while City Peaceful or
-   the Blue guards mode is active, so a hellcat / guard-bike flown by a blue pilot reads blue
-   instead of red. Stock red dot otherwise."
-  (if (or *mod-city-peaceful?* *mod-city-blue-guards?*)
+(defun mod-city-guard-vehicle-icon ((v process))
+  "*mod-city-guard-vehicle-icon-hook*: the minimap dot of guard vehicle v, blue for a blue vehicle,
+   the stock red one otherwise."
+  (if (mod-city-vehicle-blue? v)
       (the-as uint (minimap-class blue-guard))
       (the-as uint (minimap-class guard))
       )
+  )
+
+;; City Insurrection's next guard vehicle color, flipped at each build: half of them blue
+(define *mod-city-vehicle-next-blue?* #f)
+
+(defun mod-city-guard-vehicle-skeleton ((this process-drawable) (stock string) (blue string))
+  "*mod-city-guard-vehicle-skeleton-hook*: the skeleton of a guard vehicle being built (stock and
+   blue: its skeleton groups' names). Blue guards and City Peaceful: blue. City Insurrection: blue
+   and red in turn. All modes off: the stock skeleton, as the stock code. The traffic builds its
+   vehicles when the city loads and when a mode switches (the Mods menu rebuilds the traffic), so
+   the color follows the mode. Returns nothing."
+  (mod-city-vehicle-skeleton
+    this
+    stock
+    blue
+    (cond
+      ((or *mod-city-blue-guards?* *mod-city-peaceful?*) #t)
+      (*mod-city-insurrection?* (set! *mod-city-vehicle-next-blue?* (not *mod-city-vehicle-next-blue?*)))
+      (else #f)
+      )
+    )
+  (none)
   )
 
 (defun mod-city-pea-vehicle-alert-blocked? ((this process-focusable))
@@ -153,7 +184,8 @@
 (define *mod-city-guard-active-trans-hook* mod-city-ins-guard-active-trans)
 (define *mod-city-guard-search-trans-hook* mod-city-ins-guard-search-trans)
 (define *mod-city-keep-guard-target-hook* mod-city-ins-keep-guard-target?)
-(define *mod-city-guard-rider-type-hook* mod-city-pea-guard-rider-type)
-(define *mod-city-guard-vehicle-icon-hook* mod-city-pea-guard-vehicle-icon)
+(define *mod-city-guard-rider-type-hook* mod-city-guard-rider-type)
+(define *mod-city-guard-vehicle-icon-hook* mod-city-guard-vehicle-icon)
+(define *mod-city-guard-vehicle-skeleton-hook* mod-city-guard-vehicle-skeleton)
 (define *mod-city-citizen-alert-blocked-hook* mod-city-pea-citizen-alert-blocked?)
 (define *mod-city-vehicle-alert-blocked-hook* mod-city-pea-vehicle-alert-blocked?)

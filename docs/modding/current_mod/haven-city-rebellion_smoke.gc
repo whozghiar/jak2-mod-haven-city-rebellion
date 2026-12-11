@@ -14,7 +14,7 @@
 ;; The mod merges three former mods, each a city mode of its Mods menu page: Blue guards (Blue
 ;; Krimzon Guard), Peaceful city (Peaceful Haven City) and Rebellion (Haven City Rebellion).
 ;; Scenarios 1 to 7 test Rebellion, 10 Blue guards, 11 Peaceful city, 12 the three modes together,
-;; 13 the menu. Scenarios 10 and 11 name only what the standalone mod had too: a copy of this file
+;; 13 the menu, 14 Rebellion's guard vehicles, citizens and music, 15 the guard vehicles' colors. Scenarios 10 and 11 name only what the standalone mod had too: a copy of this file
 ;; with smoke-mode and *smoke-reskin-type* changed runs in the standalone mod, for a comparison.
 ;;
 ;; This file is compiled last into GAME. The city's code (CWI: traffic, guards, the modes) is
@@ -33,6 +33,9 @@
 (define-extern *mod-city-war-pool6-count* int)
 (define-extern *mod-city-war-pool4-count* int)
 (define-extern mod-rising-resistance-set-mode (function symbol none))
+(define-extern mod-city-vehicle-blue? (function process symbol))
+(define-extern *mod-city-war-music* symbol)
+(define-extern *mod-city-war-music-state* symbol)
 
 ;; The type of the Blue guards mode's guard. The standalone Blue Krimzon Guard mod named it
 ;; crimson-blue-guard: its copy of this file sets that.
@@ -410,6 +413,27 @@ seconds later, 2026-12-02.)"
   (none)
   )
 
+(defun smoke-jak-watch ((g process-drawable))
+  "Film g (a flying vehicle) from the street: Jak stays on his own ground height, moved 18 m from g
+on the side he comes from when g is farther, facing it, the camera snapped behind him."
+  (when (and g *target*)
+    (let ((dir (vector-! (new 'stack-no-clear 'vector) (target-pos 0) (-> g root trans))))
+      (set! (-> dir y) 0.0)
+      (when (< (meters 18) (vector-length dir))
+        (let ((pos (new 'stack-no-clear 'vector)))
+          (vector-normalize! dir (meters 18))
+          (vector+! pos (-> g root trans) dir)
+          (set! (-> pos y) (-> (target-pos 0) y))
+          (move-to-point! (-> *target* control) pos)
+          )
+        )
+      )
+    (smoke-jak-face g)
+    (send-event *camera* 'teleport)
+    )
+  (none)
+  )
+
 ;; The filming helpers are macros: the scenario's thread saves at most 256 bytes of stack when it
 ;; suspends, so nothing that waits is called deeper than smoke-test-code itself.
 ;; The filmed guard and the dying one, as handles: a process pointer kept across a wait goes stale
@@ -640,6 +664,80 @@ mod's page and take smoke-mods-menu, then into War zones (smoke-menu-war-zones) 
       )
     )
   (mods-menu-close!)
+  (none)
+  )
+
+;; smoke-vehicle-census's counts, kept out of its lambda (a lambda captures no local variable)
+(deftype smoke-vehicle-counts (structure)
+  ((blue      int32)
+   (red       int32)
+   (hostile   int32)
+   (shooting  int32)
+   (citizens  int32)
+   (fleeing   int32)
+   (film      handle)
+   )
+  )
+
+(define *smoke-vehicles* (new 'static 'smoke-vehicle-counts))
+
+(defun smoke-vehicle-census ()
+  "Count the city's live guard vehicles (hellcat, guard-bike) by color (mod-city-vehicle-blue?),
+those in pursuit (states hostile, stop-and-shoot, slow-pursuit) and those shooting (stop-and-shoot),
+and the live civilians (citizen-norm, citizen-chick, citizen-fat) and those fleeing (state flee).
+Keeps a shooting vehicle, else any vehicle, as the one to film. Prints one SMOKE vehicles line; the
+counts stay in *smoke-vehicles*."
+  (let ((c *smoke-vehicles*))
+    (set! (-> c blue) 0)
+    (set! (-> c red) 0)
+    (set! (-> c hostile) 0)
+    (set! (-> c shooting) 0)
+    (set! (-> c citizens) 0)
+    (set! (-> c fleeing) 0)
+    (set! (-> c film) (the-as handle #f))
+    (iterate-process-tree
+      *active-pool*
+      (lambda ((p process))
+        (let ((c *smoke-vehicles*)
+              (tn (-> p type symbol))
+              (st (if (-> p next-state) (-> p next-state name)))
+              )
+          (when (and (or (= tn 'hellcat) (= tn 'guard-bike))
+                     (not (focus-test? (the-as process-focusable p) dead inactive))
+                     )
+            (if (mod-city-vehicle-blue? p)
+                (+! (-> c blue) 1)
+                (+! (-> c red) 1)
+                )
+            (when (or (= st 'hostile) (= st 'stop-and-shoot) (= st 'slow-pursuit))
+              (+! (-> c hostile) 1)
+              )
+            (cond
+              ((= st 'stop-and-shoot)
+               (+! (-> c shooting) 1)
+               (set! (-> c film) (process->handle p))
+               )
+              ((not (handle->process (-> c film)))
+               (set! (-> c film) (process->handle p))
+               )
+              )
+            )
+          (when (and (or (= tn 'citizen-norm) (= tn 'citizen-chick) (= tn 'citizen-fat))
+                     (not (focus-test? (the-as process-focusable p) dead inactive))
+                     )
+            (+! (-> c citizens) 1)
+            (if (= st 'flee)
+                (+! (-> c fleeing) 1)
+                )
+            )
+          )
+        )
+      *null-kernel-context*
+      )
+    (format 0 "SMOKE vehicles blue ~D red ~D hostile ~D shooting ~D citizens ~D fleeing ~D~%"
+            (-> c blue) (-> c red) (-> c hostile) (-> c shooting) (-> c citizens) (-> c fleeing))
+    (format 0 "SMOKE music ~A (~A)~%" (-> *setting-control* user-target music) *mod-city-war-music-state*)
+    )
   (none)
   )
 
@@ -880,6 +978,95 @@ mod's page and take smoke-mods-menu, then into War zones (smoke-menu-war-zones) 
     ((13)
      ;; M1: the mod's page of the Mods menu (retail boot: pictures for the docs)
      (smoke-menu-shots)
+     )
+    ((14)
+     ;; V1: Rebellion's war zone. Guard vehicles of both colors fight the other side's guards, a few
+     ;; citizens run away, the war music plays; switched to Peaceful city, the city's own music
+     ;; comes back.
+     (smoke-mode 'insurrection)
+     (smoke-wait 20)
+     (let ((t0 (current-time)))
+       (until (or (> (-> *smoke-vehicles* shooting) 0) (time-elapsed? t0 (seconds 60)))
+         (smoke-vehicle-census)
+         (smoke-wait 2)
+         )
+       )
+     (smoke-vehicle-census)
+     (smoke-check "Rebellion: blue guard vehicles out" (> (-> *smoke-vehicles* blue) 0))
+     (smoke-check "Rebellion: red guard vehicles out" (> (-> *smoke-vehicles* red) 0))
+     (smoke-check "Rebellion: guard vehicles fight" (> (-> *smoke-vehicles* hostile) 0))
+     (smoke-check "Rebellion: citizens out" (> (-> *smoke-vehicles* citizens) 0))
+     (smoke-check "Rebellion: citizens flee" (> (-> *smoke-vehicles* fleeing) 0))
+     (smoke-check "Rebellion: the war music plays" (= (-> *setting-control* user-target music) *mod-city-war-music*))
+     (when (handle->process (-> *smoke-vehicles* film))
+       (smoke-jak-watch (the-as process-drawable (handle->process (-> *smoke-vehicles* film))))
+       (smoke-wait 1)
+       (smoke-shot "v1-war-vehicle")
+       (smoke-wait 1)
+       (smoke-rec-start "v1-war-vehicle")
+       (smoke-wait 10)
+       (smoke-rec-stop)
+       )
+     (smoke-vehicle-census)
+     ;; a blue guard up close: the armor's metal shine
+     (let ((g (smoke-guard #t (meters 250))))
+       (when g
+         (smoke-jak-near g)
+         (smoke-wait 1)
+         (smoke-shot "v1-blue-guard-armor")
+         (smoke-wait 1)
+         )
+       )
+     (smoke-mode 'peaceful)
+     (smoke-wait 8)
+     (smoke-vehicle-census)
+     (smoke-check "Peaceful after Rebellion: the war music stopped"
+                  (and (!= (-> *setting-control* user-target music) *mod-city-war-music*)
+                       (= *mod-city-war-music-state* 'idle)))
+     )
+    ((15)
+     ;; V2: the guard vehicles' colors. Blue guards and Peaceful city: every guard vehicle blue;
+     ;; all off: every one red, as stock.
+     (dotimes (i 3)
+       (smoke-mode (case i ((0) 'blue) ((1) 'peaceful) (else #f)))
+       (smoke-wait 25)
+       (smoke-vehicle-census)
+       (case i
+         ((0)
+          (smoke-check "Blue guards: guard vehicles out" (> (-> *smoke-vehicles* blue) 0))
+          (smoke-check "Blue guards: every guard vehicle blue" (zero? (-> *smoke-vehicles* red)))
+          (smoke-census)
+          (smoke-check "Blue guards: every pilot shown is blue"
+                       (= (-> *smoke-census* riders) (-> *smoke-census* blue-riders)))
+          )
+         ((1)
+          (smoke-check "Peaceful: guard vehicles out" (> (-> *smoke-vehicles* blue) 0))
+          (smoke-check "Peaceful: every guard vehicle blue" (zero? (-> *smoke-vehicles* red)))
+          )
+         (else
+          (smoke-check "all off: guard vehicles out" (> (-> *smoke-vehicles* red) 0))
+          (smoke-check "all off: every guard vehicle red" (zero? (-> *smoke-vehicles* blue)))
+          )
+         )
+       (when (handle->process (-> *smoke-vehicles* film))
+         (smoke-jak-watch (the-as process-drawable (handle->process (-> *smoke-vehicles* film))))
+         (smoke-wait 1)
+         (smoke-shot (case i ((0) "v2-blue-guards") ((1) "v2-peaceful") (else "v2-off")))
+         (smoke-wait 1)
+         )
+       (when (= i 1)
+         ;; a blue guard up close: the armor's metal shine
+         (smoke-wait-for-guard 'crimson-blue-guard 30)
+         (let ((g (smoke-guard #t (meters 250))))
+           (when g
+             (smoke-jak-near g)
+             (smoke-wait 1)
+             (smoke-shot "v2-blue-guard-armor")
+             (smoke-wait 1)
+             )
+           )
+         )
+       )
      )
     )
   (format 0 "SMOKE DONE~%")

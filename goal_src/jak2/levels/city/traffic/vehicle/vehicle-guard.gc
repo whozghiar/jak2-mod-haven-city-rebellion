@@ -891,7 +891,7 @@
   )
 
 (defmethod vehicle-method-137 ((this vehicle-guard) (arg0 traffic-object-spawn-params))
-  (vehicle-rider-spawn this (*mod-city-guard-rider-type-hook*) arg0)
+  (vehicle-rider-spawn this (*mod-city-guard-rider-type-hook* this) arg0)
   0
   (none)
   )
@@ -962,11 +962,11 @@
   )
 
 (defmethod vehicle-method-128 ((this vehicle-guard))
-  ;; icon class comes from the hook so the dot matches the rider the traffic engine put aboard
-  ;; (`guard` 14 red / `blue-guard` 72 blue) -- see *mod-city-guard-rider-type-hook* in method 137.
+  ;; icon class comes from the hook so the dot matches the vehicle's color
+  ;; (`guard` 14 red / `blue-guard` 72 blue) -- see *mod-city-guard-vehicle-icon-hook*.
   (if (not (-> this minimap))
       (set! (-> this minimap)
-            (add-icon! *minimap* this (*mod-city-guard-vehicle-icon-hook*) (the-as int #f) (the-as vector #t) 0)
+            (add-icon! *minimap* this (*mod-city-guard-vehicle-icon-hook* this) (the-as int #f) (the-as vector #t) 0)
             )
       )
   ((method-of-type vehicle vehicle-method-128) this)

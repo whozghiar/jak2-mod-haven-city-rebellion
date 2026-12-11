@@ -1,12 +1,13 @@
 // Haven City Rebellion: what the mod takes from the player's own discs at install (no game file
-// is committed): the blue guard's model and Jak 3's voice lines. scripts/modding/mod_models.py (task modding-models) copies them; the extractor
+// is committed): the blue guard's model, the blue guard vehicles and Jak 3's voice lines. scripts/modding/mod_models.py (task modding-models) copies them; the extractor
 // runs it at a launcher install.
 {
   "games": ["jak2"],
   // Jak 3 only for the blue guards' voices: without it they speak Jak 2's guard lines
   "optional_games": ["jak3"],
   "rips": {
-    "jak2/forresca": "FRA.DGO"
+    "jak2/forresca": "FRA.DGO",
+    "jak2/lwidea": "LWIDEA.DGO"
   },
   "models": {
     // the blue guard: Jak 2's Krimzon Guard as ripped (its 38 joints, its 40 clips in the stock
@@ -24,12 +25,33 @@
       "recolor": {"hues": [-15, 15], "rotate": 216, "min_saturation": 0.3, "value": 0.88,
                   "textures": ["cguardgame-armshield", "cguardgame-metalered-01", "cguardgame-shouldershield",
                                "darkguard-armshield", "darkguard-headshield", "darkguard-shouldershield"]}
+    },
+    // the blue guard vehicles: Jak 2's Hellcat and guard bike as ripped (joints, idle clip, every
+    // primitive), the red of their hull images turned to the blue guards' blue. Drawn when the
+    // mode makes a guard vehicle blue (crimson-blue-guard.gc, mod-city-vehicle-skeleton).
+    "hellcat-blue": {
+      "level": "common",
+      "mesh": "jak2/lwidea/hellcat-lod0.glb",
+      "recolor": {"hues": [-25, 25], "rotate": 216, "min_saturation": 0.2, "value": 0.88,
+                  "textures": ["backThing01", "dash01", "hood01", "jetTop01", "kcfrontend01", "stripe03",
+                               "wing01", "wing02"]}
+    },
+    "crimson-bike-blue": {
+      "level": "common",
+      "mesh": "jak2/lwidea/crimson-bike-lod0.glb",
+      "recolor": {"hues": [-25, 25], "rotate": 216, "min_saturation": 0.2, "value": 0.88,
+                  "textures": ["kcbackjet01", "kcfrontend01", "kcfrontgard01"]}
     }
   },
   "files": {
-    // Jak 3's voice lines: the blue guards speak its Freedom League guards' lines, packed by
-    // game.gp's pack-jak3-vags step (pc/features/crimson-blueguard-speech.gc)
+    // Jak 3's voice lines: the blue guards speak its Freedom League guards' lines, in each of
+    // its languages, packed by game.gp's pack-jak3-vags step (pc/features/crimson-blueguard-speech.gc)
+    // ponytail: whole wads (385 MB each) for ~109 lines; copy only those lines if disk space matters
     "custom_assets/jak2/voices/jak3/VAGDIR.AYB": "jak3/VAG/VAGDIR.AYB",
-    "custom_assets/jak2/voices/jak3/VAGWAD.ENG": "jak3/VAG/VAGWAD.ENG"
+    "custom_assets/jak2/voices/jak3/VAGWAD.ENG": "jak3/VAG/VAGWAD.ENG",
+    "custom_assets/jak2/voices/jak3/VAGWAD.FRE": "jak3/VAG/VAGWAD.FRE",
+    "custom_assets/jak2/voices/jak3/VAGWAD.GER": "jak3/VAG/VAGWAD.GER",
+    "custom_assets/jak2/voices/jak3/VAGWAD.ITA": "jak3/VAG/VAGWAD.ITA",
+    "custom_assets/jak2/voices/jak3/VAGWAD.SPA": "jak3/VAG/VAGWAD.SPA"
   }
 }

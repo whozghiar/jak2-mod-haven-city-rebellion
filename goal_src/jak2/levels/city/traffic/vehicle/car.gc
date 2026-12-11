@@ -1634,11 +1634,9 @@
   )
 
 (defmethod init-skel-and-rigid-body ((this hellcat))
-  (initialize-skeleton
-    this
-    (the-as skeleton-group (art-group-get-by-name *level* "skel-hellcat" (the-as (pointer uint32) #f)))
-    (the-as pair 0)
-    )
+  ;; MOD haven-city-rebellion: the stock skeleton, or the blue Hellcat when the mode wants it
+  ;; (*mod-city-guard-vehicle-skeleton-hook*, traffic-h.gc)
+  (*mod-city-guard-vehicle-skeleton-hook* this "skel-hellcat" "skel-hellcat-blue")
   (alloc-and-init-rigid-body-control this *hellcat-constants*)
   (set-info (-> this turret) *hellcat-front-turret-control-info*)
   (set! (-> this turret-jm) (new 'process 'joint-mod-rotate-local this (-> this turret info joint-index) #t))
