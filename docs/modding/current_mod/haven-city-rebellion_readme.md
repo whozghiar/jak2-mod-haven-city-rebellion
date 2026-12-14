@@ -443,8 +443,8 @@ custom art-group link path in `joint.gc`/`level.gc` is inert. The C++
 | "Mods" menu entry (L3 + SELECT ▸ `Mods ▸ Haven City: Rising Resistance`: `Blue guards`, `Peaceful city`, `Rebellion` + `War zones` + `War music`) | ✅ done; each mode rebuilds the city traffic and each war-zone pick flushes the city guards, so the new rules apply immediately |
 | City Insurrection — nickname-based district zoning (`city-level-name-at-pos` → `city-district-of-level`) | ✅ done: Slums (`ctysluma/b/c`) = blue unless toggled into the war zone, the selected war-zone districts = conflict, everything else = red — verified level names, no hardcoded coordinates; probes only the traffic-engine's linked `level-data-array` grids (never a raw `*level*` bsp pointer — that crashed on the `ctyport→ctyinda` transition) |
 | City Insurrection — **configurable war zone** (`*mod-city-conflict-mask*`) | ✅ done: `L3 + SELECT ▸ Mods ▸ Haven City: Rising Resistance ▸ War zones` toggles any mix of Slums, Water Slums, Industrial (default), Port, Bazaars, Gardens, Main Town, Stadium and Palace, or All City; changing it re-zones and flushes the guards live |
-| City Insurrection — strict per-zone spawning (single-faction pools, faction by district) | ✅ done: `traffic-object-spawn` picks blue in the Slums, red in Loyalist districts, 70/30 (loyalists/insurgents) in the war zone; a district change is reconciled incrementally (`mod-city-guard-pool-reconcile`, ≤2 wrong-faction retirements per pool per frame) so the pool is always the right faction — no filtering, no wasted slots |
-| City Insurrection — war zone: dense guard battle, a few fleeing civilians, guard vehicles of both colors | ✅ done (smoke test V1): `want-count` for metalheads (8–10) and civilian vehicles (11–17) forced to 0 in the war zone, citizens 0–2 to `*mod-city-war-citizen-count*` 2 and fat citizens to 0, guard bikes and Hellcats to `*mod-city-war-vehicle-count*` 5 (drained by `kill-excess-once` + natural despawn); **two** guard pools — stock `crimson-guard-1` (`*mod-city-war-pool6-count*` 40) + the secondary `crimson-guard-0` (`*mod-city-war-pool4-count*` 40) — `inv-density-factor` 1.25 → 80 guards (about 40 fighting at once), 70/30; a pool's pooled slots raised from 20 to 40 (`TRAFFIC_INACTIVE_PER_TYPE`, §9.4); all restored on zone/mode change |
+| City Insurrection — strict per-zone spawning (single-faction pools, faction by district) | ✅ done: `traffic-object-spawn` picks blue in the Slums, red in Loyalist districts, half and half in the war zone (`*mod-city-war-blue-percent*` 50); a district change is reconciled incrementally (`mod-city-guard-pool-reconcile`, ≤2 wrong-faction retirements per pool per frame) so the pool is always the right faction — no filtering, no wasted slots |
+| City Insurrection — war zone: dense guard battle, a few fleeing civilians, guard vehicles of both colors | ✅ done (smoke test V1): `want-count` for metalheads (8–10) and civilian vehicles (11–17) forced to 0 in the war zone, citizens 0–2 to `*mod-city-war-citizen-count*` 2 and fat citizens to 0, guard bikes and Hellcats to `*mod-city-war-vehicle-count*` 5, `want-count` and `target-count` both (drained by `kill-excess-once` + natural despawn); **two** guard pools — stock `crimson-guard-1` (`*mod-city-war-pool6-count*` 40) + the secondary `crimson-guard-0` (`*mod-city-war-pool4-count*` 40) — `inv-density-factor` 1.25 → 80 guards (about 40 fighting at once), half blue; a pool's pooled slots raised from 20 to 40 (`TRAFFIC_INACTIVE_PER_TYPE`, §9.4); all restored on zone/mode change |
 | City Insurrection — Loyalist district police density | ✅ the stock `crimson-guard-1` pool is left **byte-for-byte vanilla** in Loyalist districts (base `want-count`, alert-scaled `target-count`) |
 | City Insurrection — autonomous inter-faction combat (`crimson-guard-insurrection-scan`) | ✅ done: red hunts blue / blue hunts red within **~150 m** (was 40 m) from `active` **and** `search`, full weapon AI, zero effect on Jak's wanted level; `find-nearest-enemy-guard` scans both trackers (the decomp's `citizen`/`vehicle` tracker aliases are swapped — guards are in `vehicle-tracker-array`) |
 | City Insurrection — alert-free zones (`increase-alert-level` choke + `set-alert-level 0`) | ✅ done: no alert can start or persist in the Slums **or** the war zone, from any source — hitting a red guard in the war zone raises nothing; only loyalist districts run the wanted system |
@@ -459,16 +459,21 @@ Resistance** (`goal_src/jak2/pc/features/haven-city-rising-resistance-menu.gc`):
 |---|---|
 | Blue guards | Blue guards mode on or off (§9.1) |
 | Peaceful city | Peaceful city mode on or off (§9.2) |
-| Rebellion | Rebellion (City Insurrection) on or off (§9.3) |
-| War zones | Rebellion's war districts: All City, Slums, Water Slums, Industrial (default), Port, Bazaars, Gardens, Main Town, Stadium, Palace |
-| War music | Rebellion's fight music: danger9 (default), danger1, battle, danger10, danger11, danger3, none |
+| Rebellion > Enabled | Rebellion (City Insurrection) on or off (§9.3) |
+| Rebellion > War zones | Rebellion's war districts: All City, Slums, Water Slums, Industrial (default), Port, Bazaars, Gardens, Main Town, Stadium, Palace |
+| Rebellion > War music | Rebellion's fight music: danger9 (default), danger1, battle, danger10, danger11, danger3, none |
+
+War zones and War music are Rebellion's alone: they sit in its page, greyed while it is off.
 
 `mod-rising-resistance-set-mode` switches a mode: the chosen flag on, the two others off (leaving
 Rebellion stops its war music: `mod-city-war-music-stop` removes the `music` and `music-volume`
 settings from `*traffic-manager*` by name, since `remove-setting!` removes only the calling
 process's and the menu runs in its own), then `'kill-all` + `'spawn-all` on the traffic manager rebuilds every
 pool, plus the war zone's purge when Jak stands in one. The guards change within a second or two,
-without a reload. With the three modes off, Haven City is stock Jak 2.
+without a reload. Switching Peaceful city on also ends an alert raised before
+(`mod-pea-alert-reset`, `mod-city-peaceful.gc`: the alert level set to 0, and the traffic engine's
+next `update-alert-state` runs the stock end of alert: alarm and wanted flash off, `'alert-end` to
+the guards). With the three modes off, Haven City is stock Jak 2.
 
 ### 9.1 Blue guards
 Every ambient guard on foot spawns as `crimson-blue-guard-reskin` (`crimson-blue-guard.gc`), a
@@ -519,7 +524,7 @@ only verified level names (`level-info.gc`), never hardcoded map coordinates:
 |---|---|---|
 | **Blue — Slums (Rebel Stronghold)** | `ctysluma`, `ctyslumb`, `ctyslumc` | 100% lone blue guards, random weapons; alert-free safe haven |
 | **Red — Loyalist (Baron's districts)** | every district that is *not* the Slums or the selected war zone | 100% stock red/yellow Crimson Guards, **fully vanilla** density & policing toward Jak |
-| **Conflict — War Zone** | the districts toggled in `L3 + SELECT ▸ Mods ▸ Haven City: Rising Resistance ▸ War zones` — **Industrial (`ctyinda/b`) by default**, or any mix of Slums / Water Slums / Port / Bazaars / Gardens / Main Town / Stadium / Palace, or All City | **80 guards** (`*mod-city-war-pool6-count*` 40 + `*mod-city-war-pool4-count*` 40), dynamic 70% loyalists / 30% insurgents, a few civilians who run from the guards, guard bikes and Hellcats of both colors, no metalheads, no other vehicles; the two factions fight each other on sight; alert-free |
+| **Conflict — War Zone** | the districts toggled in `L3 + SELECT ▸ Mods ▸ Haven City: Rising Resistance ▸ War zones` — **Industrial (`ctyinda/b`) by default**, or any mix of Slums / Water Slums / Port / Bazaars / Gardens / Main Town / Stadium / Palace, or All City | **80 guards** (`*mod-city-war-pool6-count*` 40 + `*mod-city-war-pool4-count*` 40), half red, half blue (`*mod-city-war-blue-percent*` 50), a few civilians who run from the guards, guard bikes and Hellcats of both colors, no metalheads, no other vehicles; the two factions fight each other on sight; alert-free |
 
 When toggled on in the Mods menu:
 - **Configurable war zone** (`*mod-city-conflict-mask*`): the `War zones` sub-menu
@@ -530,8 +535,8 @@ When toggled on in the Mods menu:
 - **Strict territorial spawning — single-faction pools, faction chosen by district**
   (`mod-ins-guard-spawn-blue?` + `mod-city-insurrection-shape-guard-pools`):
   `traffic-object-spawn` picks the concrete process type per spawn from the district Jak is in —
-  `crimson-blue-guard` in the Slums, the stock red `crimson-guard` in Loyalist districts, a dynamic 70/30
-  ratio in the war zone. A district change is reconciled **incrementally** — `mod-city-guard-pool-reconcile`
+  `crimson-blue-guard` in the Slums, the stock red `crimson-guard` in Loyalist districts, half and half in the
+  war zone. A district change is reconciled **incrementally** — `mod-city-guard-pool-reconcile`
   retires up to 2 wrong-faction guards per pool per frame while `spawn-all` refills with the new
   faction, so the street crossfades over ~1-2 s and a red guard never ends up patrolling the Slums
   (nor a blue guard a Loyalist district).
@@ -541,9 +546,9 @@ When toggled on in the Mods menu:
   spawn and is left off (§9.4). With `inv-density-factor` set to `1.25` (`*mod-city-war-density*`,
   4x denser spacing than retail) and continuous `fast-spawn #t`, about 40 of the 80 fight at once
   (40 at most in smoke test T4).
-- **Dynamic Faction Balancing (70% Loyalists / 30% Insurgents):**
-  Street-level real-time balancing ensures loyalist forces (red & yellow guards) maintain tactical superiority
-  over the rebel forces.
+- **Faction balance (half and half)** (`mod-city-war-blue-next?`): each war-zone guard spawn
+  (`mod-ins-guard-activate`, `mod-ins-guard-spawn-blue?`) takes the side that is short of
+  `*mod-city-war-blue-percent*` (50) among the live guards, and a coin weighted by it on a tie.
 - **Arsenal Overhaul & Melee Minimization:**
   - **0% Tasers:** Taser/baton guards are completely disabled.
   - **Grenade Launchers for Red & Yellow Guards:** Red and yellow guards are equipped with high-explosive
@@ -586,12 +591,25 @@ When toggled on in the Mods menu:
 - **Guard vehicles and fleeing civilians in the war zone** (`mod-city-war-scan`, every 0.5 s from
   `mod-city-insurrection-update-traffic`): guard bikes and Hellcats come blue and red in turn
   (`mod-ins-vehicle-activate`). A vehicle with no live foe, neither chasing nor driven by Jak,
-  takes the nearest guard of the other side within 40 m (`*mod-city-war-vehicle-range*`) as its
+  takes the nearest guard of the other side within 100 m (`*mod-city-war-vehicle-range*`) as its
   pursuit target and raises its alert flag, so the stock pursuit runs: in range (45 m) it stops
   and fires guard bolts. With its foe down and none in range it gets `'end-pursuit`. A citizen
   within 40 m of a guard (`*mod-city-war-panic-range*`) gets `'panic` with a sphere at that guard
-  and runs away. A vehicle's side is its art group (`mod-city-faction-blue?`). In the smoke runs
-  about one vehicle of each color flew at once.
+  and runs away. A vehicle's side is its art group (`mod-city-faction-blue?`). Up to
+  `*mod-city-war-vehicle-count*` (5) of each type fly at once: the war zone sets the guard bike's and
+  the Hellcat's `target-count` as well as their `want-count`, because the stock alert-0 row of
+  `*alert-level-settings*` caps both at 1 and `update-alert-state` rewrites them every frame before
+  `*mod-city-traffic-update-hook*` runs. Smoke test W1: 5 blue and 5 red vehicles out, up to 4 of
+  them shooting a guard of the other side on foot at once.
+- **Red turrets against blue ships** (`mod-city-turret-foe`, `mod-city-turret-foe?`,
+  `mod-city-turret-foe-down?`, hooked in `ctywide-obs.gc`): in Rebellion the city's anti-air turrets
+  (`cty-guard-turret`) rise for the nearest blue guard bike or Hellcat within 100 m
+  (`*mod-city-turret-range*`), not dead and not driven by Jak, whatever the alert or the story's
+  state of the turrets, and keep firing until it dies or flies 120 m away. The power station mission
+  keeps its own use of them. A turret is born only while the city's visibility from the camera
+  includes it, and the Industrial section has one (`cty-guard-turret-3`, 134 m from
+  `ctyinda-start`). Smoke test W1: with Jak 12 m from it, it rose for a blue vehicle in 14 of 24
+  samples over 2 minutes.
 - **Live mode / config switching** (`haven-city-rising-resistance-menu.gc`), in two strengths:
   - a mode switch runs `mod-crimson-blueguard-insurrection-rebuild-guards`: a full `'kill-all` + `'spawn-all` on the traffic
     manager. This is the only thing that works, because the traffic engine allocates each
@@ -704,13 +722,23 @@ art in `lwidea`, `lwideb` and `lwidec`. The repository holds no vehicle file.
   `skel-hellcat-blue` or `skel-guard-bike-blue`. A build-actor model has one level of detail, so
   lods 1 and 2 point at lod 0's mesh (`vehicle-guard` swaps lod 2 when it flies), and the shadow
   is the stock art group's (slot 4).
+- **Its collision.** Jak's attacks reach a Hellcat only through its collision mesh: the mesh prim
+  (mesh 0) is the one prim that collides with Jak and his attacks, its spheres collide with other
+  vehicles only. `initialize-skeleton` finds the meshes in the joint geometry's
+  `'collide-mesh-group` lump, which a build-actor model lacks: the blue Hellcat's mesh prim had no
+  mesh, the log printed `ERROR: Failed to find collision meshes`, and Jak's blows and Dark Jak's
+  bomb went through it. `mod-city-vehicle-skeleton` runs `find-collision-meshes` again with the
+  stock art group's joint geometry in place (its skeleton's `jgeo` slot), then puts the blue one
+  back. The error line still prints once per blue Hellcat built, from the first lookup. The guard
+  bike has no mesh prim.
 - **Its side.** `mod-city-vehicle-blue?` reads the art group's name. The pilot
   (`mod-city-guard-rider-type`: a `crimson-blue-guard-rider`, or the stock rider in its blue model
   in Blue guards), the minimap dot (`mod-city-guard-vehicle-icon`) and Rebellion's faction tests
   (`mod-city-faction-blue?`) all follow it.
 
 Smoke test V2: two blue vehicles and no red one in Blue guards and Peaceful, one red and no blue
-with the modes off.
+with the modes off. Smoke test H1: the blue Hellcat's mesh prim has its mesh, and a probe
+against vehicle meshes hits it, as it hits a red one.
 
 ---
 *(AI-assisted)*

@@ -115,9 +115,11 @@
 (defun mod-city-vehicle-skeleton ((this process-drawable) (stock string) (blue string) (blue? symbol))
   "Set up a guard vehicle's skeleton, in place of its stock initialize-skeleton: the stock skeleton
    group named stock, or, with blue? #t, the blue one named blue. The blue model has one lod, drawn
-   at every distance (the stock model's three take its place in the lod-set), and the stock art
-   group's shadow (slot 4 of hellcat-ag and crimson-bike-ag, the same joints). Without the blue art
-   in a loaded level, the stock skeleton. Returns nothing."
+   at every distance (the stock model's three take its place in the lod-set), the stock art
+   group's shadow (slot 4 of hellcat-ag and crimson-bike-ag, the same joints) and the stock model's
+   collision meshes (the blue model, made by build-actor, has none). Without the blue art in a
+   loaded level, the stock skeleton. Returns nothing. Side effects: this's draw, skeleton, and the
+   meshes of its collide-shape's mesh prims."
   (let ((blue-skel (if blue? (art-group-get-by-name *level* blue (the-as (pointer uint32) #f)))))
     (cond
       (blue-skel
@@ -135,6 +137,28 @@
                )
           (when (and stock-ag (> (-> stock-ag length) 4) (-> stock-ag data 4) (= (-> stock-ag data 4 type) shadow-geo))
             (set! (-> this draw shadow) (the-as shadow-geo (-> stock-ag data 4)))
+            )
+          ;; Collision: initialize-skeleton looks up the mesh prims' meshes in the drawn model's
+          ;; joint geometry ('collide-mesh-group), which the build-actor model lacks: the Hellcat's
+          ;; only prim that collides with Jak (its mesh, vehicle.gc alloc-and-init-rigid-body-control)
+          ;; got none ("Failed to find collision meshes"), so Jak walked through a blue Hellcat and
+          ;; his hits, dark bomb included, never reached it. The two models share their skeleton:
+          ;; the meshes are looked up again in the stock joint geometry, then the blue one is put back.
+          (let ((jgeo-idx (if stock-skel (-> stock-skel jgeo) -1)))
+            (when (and stock-ag
+                       (>= jgeo-idx 0)
+                       (< jgeo-idx (-> stock-ag length))
+                       (-> stock-ag data jgeo-idx)
+                       (= (-> stock-ag data jgeo-idx type) art-joint-geo)
+                       (-> this root)
+                       (type? (-> this root) collide-shape)
+                       )
+              (let ((blue-jgeo (-> this draw jgeo)))
+                (set! (-> this draw jgeo) (the-as art-joint-geo (-> stock-ag data jgeo-idx)))
+                (find-collision-meshes (the-as collide-shape (-> this root)))
+                (set! (-> this draw jgeo) blue-jgeo)
+                )
+              )
             )
           )
         )

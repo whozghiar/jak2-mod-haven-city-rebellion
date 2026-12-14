@@ -10,11 +10,12 @@
   openable in-game with L3 + SELECT in retail and debug boots.
 
     [L3 + SELECT] > Mods > Haven City: Rising Resistance >
-      Blue guards                  -- *mod-city-blue-guards?* (traffic-h.gc)
-      Peaceful city                -- *mod-city-peaceful?* (mod-city-hooks.gc)
-      Rebellion                    -- *mod-city-insurrection?* (mod-city-hooks.gc)
-      War zones > <district flags> -- *mod-city-conflict-mask* bitmask (Rebellion)
-      War music > <track flags>    -- *mod-city-war-music* (Rebellion)
+      Blue guards                      -- *mod-city-blue-guards?* (traffic-h.gc)
+      Peaceful city                    -- *mod-city-peaceful?* (mod-city-hooks.gc)
+      Rebellion >
+        Enabled                        -- *mod-city-insurrection?* (mod-city-hooks.gc)
+        War zones > <district flags>   -- *mod-city-conflict-mask* bitmask
+        War music > <track flags>      -- *mod-city-war-music*
 
   The three modes exclude each other: switching one on switches the two others off
   (mod-rising-resistance-set-mode), then the city's traffic is rebuilt. With all three
@@ -35,6 +36,7 @@
 (define-extern city-get-current-zone (function symbol))
 (define-extern mod-city-flush-conflict-traffic (function none))
 (define-extern mod-city-war-music-stop (function none))
+(define-extern mod-pea-alert-reset (function none))
 
 ;; ============================================================================
 ;; Toggle side effect: re-roll / purge the city traffic under the new rules.
@@ -75,8 +77,9 @@
 (defun mod-rising-resistance-set-mode ((mode symbol))
   "Switch the mod's city mode from the Mods menu: mode is 'blue (Blue guards), 'peaceful (City
    Peaceful), 'insurrection (City Insurrection) or #f (all off). The chosen mode goes on and the two
-   others off (they exclude each other); leaving City Insurrection stops its war music. Then the
-   city's traffic is rebuilt, so the change shows within a second or two. Returns nothing."
+   others off (they exclude each other); leaving City Insurrection stops its war music; City
+   Peaceful ends an alert raised before (mod-pea-alert-reset). Then the city's traffic is rebuilt,
+   so the change shows within a second or two. Returns nothing."
   (let ((was-insurrection? *mod-city-insurrection?*))
     (set! *mod-city-blue-guards?* (= mode 'blue))
     (set! *mod-city-peaceful?* (= mode 'peaceful))
@@ -84,6 +87,10 @@
     (when (and was-insurrection? (not *mod-city-insurrection?*))
       (mod-city-war-music-stop)
       )
+    )
+  ;; the alert's functions are in the city's code (CWI): only while the city's traffic runs
+  (when (and *mod-city-peaceful?* *traffic-manager*)
+    (mod-pea-alert-reset)
     )
   (mod-crimson-blueguard-insurrection-rebuild-guards)
   (none)
@@ -127,101 +134,106 @@
            :is-toggled? (lambda () *mod-city-peaceful?*)
            :on-confirm (lambda () (mod-rising-resistance-set-mode (if *mod-city-peaceful?* #f 'peaceful)) (none))
            )
-      (new 'static 'popup-menu-flag :label "Rebellion"
-           :is-toggled? (lambda () *mod-city-insurrection?*)
-           :on-confirm (lambda () (mod-rising-resistance-set-mode (if *mod-city-insurrection?* #f 'insurrection)) (none))
-           )
-      (new 'static 'popup-menu-submenu :label "War zones"
+      ;; Rebellion's page: its switch, then its war zones and war music, reached from here only
+      (new 'static 'popup-menu-submenu :label "Rebellion"
         :entries (new 'static 'boxed-array :type popup-menu-entry
-          (new 'static 'popup-menu-flag :label "All City (Full War)"
-               :is-toggled? (lambda () (= *mod-city-conflict-mask* 511))
-               :on-confirm (lambda () (mod-crimson-blueguard-insurrection-toggle-district 'all) (none))
-               :entry-disabled? (lambda () (not *mod-city-insurrection?*))
+          (new 'static 'popup-menu-flag :label "Enabled"
+               :is-toggled? (lambda () *mod-city-insurrection?*)
+               :on-confirm (lambda () (mod-rising-resistance-set-mode (if *mod-city-insurrection?* #f 'insurrection)) (none))
                )
-          (new 'static 'popup-menu-flag :label "Slums"
-               :is-toggled? (lambda () (logtest? *mod-city-conflict-mask* (city-district->mask 'slums)))
-               :on-confirm (lambda () (mod-crimson-blueguard-insurrection-toggle-district 'slums) (none))
-               :entry-disabled? (lambda () (not *mod-city-insurrection?*))
-               )
-          (new 'static 'popup-menu-flag :label "Water Slums"
-               :is-toggled? (lambda () (logtest? *mod-city-conflict-mask* (city-district->mask 'water-slums)))
-               :on-confirm (lambda () (mod-crimson-blueguard-insurrection-toggle-district 'water-slums) (none))
-               :entry-disabled? (lambda () (not *mod-city-insurrection?*))
-               )
-          (new 'static 'popup-menu-flag :label "Industrial (default)"
-               :is-toggled? (lambda () (logtest? *mod-city-conflict-mask* (city-district->mask 'industrial)))
-               :on-confirm (lambda () (mod-crimson-blueguard-insurrection-toggle-district 'industrial) (none))
-               :entry-disabled? (lambda () (not *mod-city-insurrection?*))
-               )
-          (new 'static 'popup-menu-flag :label "Port"
-               :is-toggled? (lambda () (logtest? *mod-city-conflict-mask* (city-district->mask 'port)))
-               :on-confirm (lambda () (mod-crimson-blueguard-insurrection-toggle-district 'port) (none))
-               :entry-disabled? (lambda () (not *mod-city-insurrection?*))
-               )
-          (new 'static 'popup-menu-flag :label "Bazaars (Est & Ouest)"
-               :is-toggled? (lambda () (logtest? *mod-city-conflict-mask* (city-district->mask 'bazaars)))
-               :on-confirm (lambda () (mod-crimson-blueguard-insurrection-toggle-district 'bazaars) (none))
-               :entry-disabled? (lambda () (not *mod-city-insurrection?*))
-               )
-          (new 'static 'popup-menu-flag :label "Gardens (Nord & Sud)"
-               :is-toggled? (lambda () (logtest? *mod-city-conflict-mask* (city-district->mask 'gardens)))
-               :on-confirm (lambda () (mod-crimson-blueguard-insurrection-toggle-district 'gardens) (none))
-               :entry-disabled? (lambda () (not *mod-city-insurrection?*))
-               )
-          (new 'static 'popup-menu-flag :label "Main Town (residential)"
-               :is-toggled? (lambda () (logtest? *mod-city-conflict-mask* (city-district->mask 'main-town)))
-               :on-confirm (lambda () (mod-crimson-blueguard-insurrection-toggle-district 'main-town) (none))
-               :entry-disabled? (lambda () (not *mod-city-insurrection?*))
-               )
-          (new 'static 'popup-menu-flag :label "Stadium"
-               :is-toggled? (lambda () (logtest? *mod-city-conflict-mask* (city-district->mask 'stadium)))
-               :on-confirm (lambda () (mod-crimson-blueguard-insurrection-toggle-district 'stadium) (none))
-               :entry-disabled? (lambda () (not *mod-city-insurrection?*))
-               )
-          (new 'static 'popup-menu-flag :label "Palace"
-               :is-toggled? (lambda () (logtest? *mod-city-conflict-mask* (city-district->mask 'palace)))
-               :on-confirm (lambda () (mod-crimson-blueguard-insurrection-toggle-district 'palace) (none))
-               :entry-disabled? (lambda () (not *mod-city-insurrection?*))
-               )
-          )
-        )
-      (new 'static 'popup-menu-submenu :label "War music"
-        :entries (new 'static 'boxed-array :type popup-menu-entry
-          (new 'static 'popup-menu-flag :label "Danger 9 (City Combat - default)"
-               :is-toggled? (lambda () (= *mod-city-war-music* 'danger9))
-               :on-confirm (lambda () (mod-crimson-blueguard-insurrection-select-music 'danger9) (none))
-               :entry-disabled? (lambda () (not *mod-city-insurrection?*))
-               )
-          (new 'static 'popup-menu-flag :label "Danger 1 (Canyon Battle)"
-               :is-toggled? (lambda () (= *mod-city-war-music* 'danger1))
-               :on-confirm (lambda () (mod-crimson-blueguard-insurrection-select-music 'danger1) (none))
-               :entry-disabled? (lambda () (not *mod-city-insurrection?*))
-               )
-          (new 'static 'popup-menu-flag :label "Battle"
-               :is-toggled? (lambda () (= *mod-city-war-music* 'battle))
-               :on-confirm (lambda () (mod-crimson-blueguard-insurrection-select-music 'battle) (none))
-               :entry-disabled? (lambda () (not *mod-city-insurrection?*))
-               )
-          (new 'static 'popup-menu-flag :label "Danger 10 (Drill Mech)"
-               :is-toggled? (lambda () (= *mod-city-war-music* 'danger10))
-               :on-confirm (lambda () (mod-crimson-blueguard-insurrection-select-music 'danger10) (none))
-               :entry-disabled? (lambda () (not *mod-city-insurrection?*))
-               )
-          (new 'static 'popup-menu-flag :label "Danger 11 (Fortress Dump)"
-               :is-toggled? (lambda () (= *mod-city-war-music* 'danger11))
-               :on-confirm (lambda () (mod-crimson-blueguard-insurrection-select-music 'danger11) (none))
-               :entry-disabled? (lambda () (not *mod-city-insurrection?*))
-               )
-          (new 'static 'popup-menu-flag :label "Danger 3 (Onin Minigame)"
-               :is-toggled? (lambda () (= *mod-city-war-music* 'danger3))
-               :on-confirm (lambda () (mod-crimson-blueguard-insurrection-select-music 'danger3) (none))
-               :entry-disabled? (lambda () (not *mod-city-insurrection?*))
-               )
-          (new 'static 'popup-menu-flag :label "None / Disabled"
-               :is-toggled? (lambda () (= *mod-city-war-music* 'none))
-               :on-confirm (lambda () (mod-crimson-blueguard-insurrection-select-music 'none) (none))
-               :entry-disabled? (lambda () (not *mod-city-insurrection?*))
-               )
+          (new 'static 'popup-menu-submenu :label "War zones"
+            :entries (new 'static 'boxed-array :type popup-menu-entry
+              (new 'static 'popup-menu-flag :label "All City (Full War)"
+                   :is-toggled? (lambda () (= *mod-city-conflict-mask* 511))
+                   :on-confirm (lambda () (mod-crimson-blueguard-insurrection-toggle-district 'all) (none))
+                   :entry-disabled? (lambda () (not *mod-city-insurrection?*))
+                   )
+              (new 'static 'popup-menu-flag :label "Slums"
+                   :is-toggled? (lambda () (logtest? *mod-city-conflict-mask* (city-district->mask 'slums)))
+                   :on-confirm (lambda () (mod-crimson-blueguard-insurrection-toggle-district 'slums) (none))
+                   :entry-disabled? (lambda () (not *mod-city-insurrection?*))
+                   )
+              (new 'static 'popup-menu-flag :label "Water Slums"
+                   :is-toggled? (lambda () (logtest? *mod-city-conflict-mask* (city-district->mask 'water-slums)))
+                   :on-confirm (lambda () (mod-crimson-blueguard-insurrection-toggle-district 'water-slums) (none))
+                   :entry-disabled? (lambda () (not *mod-city-insurrection?*))
+                   )
+              (new 'static 'popup-menu-flag :label "Industrial (default)"
+                   :is-toggled? (lambda () (logtest? *mod-city-conflict-mask* (city-district->mask 'industrial)))
+                   :on-confirm (lambda () (mod-crimson-blueguard-insurrection-toggle-district 'industrial) (none))
+                   :entry-disabled? (lambda () (not *mod-city-insurrection?*))
+                   )
+              (new 'static 'popup-menu-flag :label "Port"
+                   :is-toggled? (lambda () (logtest? *mod-city-conflict-mask* (city-district->mask 'port)))
+                   :on-confirm (lambda () (mod-crimson-blueguard-insurrection-toggle-district 'port) (none))
+                   :entry-disabled? (lambda () (not *mod-city-insurrection?*))
+                   )
+              (new 'static 'popup-menu-flag :label "Bazaars (Est & Ouest)"
+                   :is-toggled? (lambda () (logtest? *mod-city-conflict-mask* (city-district->mask 'bazaars)))
+                   :on-confirm (lambda () (mod-crimson-blueguard-insurrection-toggle-district 'bazaars) (none))
+                   :entry-disabled? (lambda () (not *mod-city-insurrection?*))
+                   )
+              (new 'static 'popup-menu-flag :label "Gardens (Nord & Sud)"
+                   :is-toggled? (lambda () (logtest? *mod-city-conflict-mask* (city-district->mask 'gardens)))
+                   :on-confirm (lambda () (mod-crimson-blueguard-insurrection-toggle-district 'gardens) (none))
+                   :entry-disabled? (lambda () (not *mod-city-insurrection?*))
+                   )
+              (new 'static 'popup-menu-flag :label "Main Town (residential)"
+                   :is-toggled? (lambda () (logtest? *mod-city-conflict-mask* (city-district->mask 'main-town)))
+                   :on-confirm (lambda () (mod-crimson-blueguard-insurrection-toggle-district 'main-town) (none))
+                   :entry-disabled? (lambda () (not *mod-city-insurrection?*))
+                   )
+              (new 'static 'popup-menu-flag :label "Stadium"
+                   :is-toggled? (lambda () (logtest? *mod-city-conflict-mask* (city-district->mask 'stadium)))
+                   :on-confirm (lambda () (mod-crimson-blueguard-insurrection-toggle-district 'stadium) (none))
+                   :entry-disabled? (lambda () (not *mod-city-insurrection?*))
+                   )
+              (new 'static 'popup-menu-flag :label "Palace"
+                   :is-toggled? (lambda () (logtest? *mod-city-conflict-mask* (city-district->mask 'palace)))
+                   :on-confirm (lambda () (mod-crimson-blueguard-insurrection-toggle-district 'palace) (none))
+                   :entry-disabled? (lambda () (not *mod-city-insurrection?*))
+                   )
+              )
+            )
+          (new 'static 'popup-menu-submenu :label "War music"
+            :entries (new 'static 'boxed-array :type popup-menu-entry
+              (new 'static 'popup-menu-flag :label "Danger 9 (City Combat - default)"
+                   :is-toggled? (lambda () (= *mod-city-war-music* 'danger9))
+                   :on-confirm (lambda () (mod-crimson-blueguard-insurrection-select-music 'danger9) (none))
+                   :entry-disabled? (lambda () (not *mod-city-insurrection?*))
+                   )
+              (new 'static 'popup-menu-flag :label "Danger 1 (Canyon Battle)"
+                   :is-toggled? (lambda () (= *mod-city-war-music* 'danger1))
+                   :on-confirm (lambda () (mod-crimson-blueguard-insurrection-select-music 'danger1) (none))
+                   :entry-disabled? (lambda () (not *mod-city-insurrection?*))
+                   )
+              (new 'static 'popup-menu-flag :label "Battle"
+                   :is-toggled? (lambda () (= *mod-city-war-music* 'battle))
+                   :on-confirm (lambda () (mod-crimson-blueguard-insurrection-select-music 'battle) (none))
+                   :entry-disabled? (lambda () (not *mod-city-insurrection?*))
+                   )
+              (new 'static 'popup-menu-flag :label "Danger 10 (Drill Mech)"
+                   :is-toggled? (lambda () (= *mod-city-war-music* 'danger10))
+                   :on-confirm (lambda () (mod-crimson-blueguard-insurrection-select-music 'danger10) (none))
+                   :entry-disabled? (lambda () (not *mod-city-insurrection?*))
+                   )
+              (new 'static 'popup-menu-flag :label "Danger 11 (Fortress Dump)"
+                   :is-toggled? (lambda () (= *mod-city-war-music* 'danger11))
+                   :on-confirm (lambda () (mod-crimson-blueguard-insurrection-select-music 'danger11) (none))
+                   :entry-disabled? (lambda () (not *mod-city-insurrection?*))
+                   )
+              (new 'static 'popup-menu-flag :label "Danger 3 (Onin Minigame)"
+                   :is-toggled? (lambda () (= *mod-city-war-music* 'danger3))
+                   :on-confirm (lambda () (mod-crimson-blueguard-insurrection-select-music 'danger3) (none))
+                   :entry-disabled? (lambda () (not *mod-city-insurrection?*))
+                   )
+              (new 'static 'popup-menu-flag :label "None / Disabled"
+                   :is-toggled? (lambda () (= *mod-city-war-music* 'none))
+                   :on-confirm (lambda () (mod-crimson-blueguard-insurrection-select-music 'none) (none))
+                   :entry-disabled? (lambda () (not *mod-city-insurrection?*))
+                   )
+              )
+            )
           )
         )
       )

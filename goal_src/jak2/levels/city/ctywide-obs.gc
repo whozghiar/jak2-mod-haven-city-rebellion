@@ -1291,6 +1291,11 @@
     )
   )
 
+;; MOD haven-city-rebellion: Rebellion's turret targets (mod-city-insurrection.gc, also in CWI)
+(define-extern mod-city-turret-foe (function process-drawable process-focusable))
+(define-extern mod-city-turret-foe? (function process-focusable symbol))
+(define-extern mod-city-turret-foe-down? (function process-focusable symbol))
+
 (defbehavior cty-guard-turret-event-handler cty-guard-turret ((arg0 process) (arg1 int) (arg2 symbol) (arg3 event-message-block))
   (case arg2
     (('attack)
@@ -1400,6 +1405,17 @@
     (if (= (level-status *level* 'lwideb) 'active)
         (set! (-> self destroyed) #t)
         )
+    ;; MOD haven-city-rebellion: in Rebellion the red turret also rises for a blue (Freedom
+    ;; Fighters) guard vehicle within 100 m, whatever the story's state of the turrets, except
+    ;; during the power station mission's own use of them (mod-city-turret-foe, CWI)
+    (when (not (and (>= (-> self id) 0) (task-node-open? (game-task-node city-power-resolution))))
+      (let ((foe (mod-city-turret-foe self)))
+        (when foe
+          (try-update-focus (-> self focus) foe)
+          (go-virtual hostile)
+          )
+        )
+      )
     (let ((gp-2 (the-as process-focusable (handle->process (-> self focus handle)))))
       (when (and gp-2
                  (and *traffic-engine*
@@ -1934,6 +1950,13 @@
           ((and gp-0 (< (vector-vector-xz-distance-squared (get-trans gp-0 0) (-> self root trans)) (square 491520.0)))
            (cond
              ((and (>= (-> self id) 0) (task-node-open? (game-task-node city-power-resolution)))
+              )
+             ;; MOD haven-city-rebellion: a blue guard vehicle (mod-city-turret-foe?) is kept, alert
+             ;; or not, until it dies
+             ((mod-city-turret-foe? gp-0)
+              (if (mod-city-turret-foe-down? gp-0)
+                  (goto cfg-36)
+                  )
               )
              (else
                (if (and (not (focus-test? gp-0 pilot)) *traffic-engine* (zero? (get-alert-level *traffic-engine*)))

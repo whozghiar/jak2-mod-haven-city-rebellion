@@ -17,9 +17,9 @@ A blue guard faction in Jak 2's Haven City, in three modes that were mods of the
 - **Repository:** [`whozghiar/jak2-mod-haven-city-rebellion`](https://github.com/whozghiar/jak2-mod-haven-city-rebellion), created from the modding base [`whozghiar/jak-project`](https://github.com/whozghiar/jak-project)
 
 ## Key Features
-- **Blue guards:** every guard in the city is blue, guard bikes, Hellcats and their pilots included, and acts as the red guards do.
-- **Peaceful city:** blue squads patrol beside the red guards and never join an alert against you; the guard bikes and Hellcats are blue.
-- **Rebellion:** the Baron's red guards and the blue rebels wage war in the districts you pick, on foot and in guard bikes and Hellcats of both colors, while a few citizens run for cover. The war has its own music, which you pick; the city's music comes back when you leave Rebellion.
+- **Blue guards:** every guard in the city is blue, guard bikes, Hellcats and their pilots included, and acts as the red guards do. Jak's blows and Dark Jak's bomb hit the blue Hellcats as they hit the red ones.
+- **Peaceful city:** blue squads patrol beside the red guards and never join an alert against you; the guard bikes and Hellcats are blue. Switching it on ends an alert already raised.
+- **Rebellion:** the Baron's red guards and the blue rebels, half and half, wage war in the districts you pick, on foot and in guard bikes and Hellcats of both colors (up to 5 of each), while a few citizens run for cover. The ships of each side shoot the other side's guards on foot, and the city's red anti-air turrets fire on the blue ships. The war has its own music, which you pick; the city's music comes back when you leave Rebellion.
 - **Blue guards' voices:** with Jak 3 installed in the OpenGOAL Launcher, the blue guards speak with the Freedom League's voices in your game's language, copied from your own Jak 3.
 
 | Blue guards | Peaceful city |
@@ -30,7 +30,11 @@ A blue guard faction in Jak 2's Haven City, in three modes that were mods of the
 
 ![The Industrial section at war](docs/img/mod/war-60-guards.jpg)
 
-Press <img src="docs/img/buttons/l3.svg" alt="L3" height="22"> + <img src="docs/img/buttons/select.svg" alt="SELECT" height="22"> to open the Mods menu, then choose **Haven City: Rising Resistance**. One mode runs at a time, and all are off at each boot.
+![A red anti-air turret firing at a blue ship in Rebellion](docs/img/mod/war-turret.jpg)
+
+Press <img src="docs/img/buttons/l3.svg" alt="L3" height="22"> + <img src="docs/img/buttons/select.svg" alt="SELECT" height="22"> to open the Mods menu, then choose **Haven City: Rising Resistance**. One mode runs at a time, and all are off at each boot. Rebellion is a page of its own: Enabled switches it, War zones picks its districts and War music its music.
+
+![The Rebellion page of the Mods menu](docs/img/mod/menu-rebellion.jpg)
 
 ## Download & Play via OpenGOAL Launcher (Players)
 

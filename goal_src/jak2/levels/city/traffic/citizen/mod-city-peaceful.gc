@@ -194,6 +194,17 @@
   #f
   )
 
+(defun mod-pea-alert-reset ()
+  "Called by the Mods menu as City Peaceful goes on (haven-city-rising-resistance-menu.gc): an
+   alert raised before ends at once. Level 0 makes the traffic engine's next update-alert-state run
+   its stock end of alert (alarm and wanted flash off, 'alert-end to the guards, kill counts reset).
+   Does nothing without the traffic engine (the city not loaded). Returns nothing."
+  (when (and *traffic-engine* (> (get-alert-level *traffic-engine*) 0))
+    (set-alert-level *traffic-engine* 0)
+    )
+  (none)
+  )
+
 ;; ------------------------------------------------------------------------------------------------
 ;; DEBUG (REPL): spawn a coherent 2- or 3-man blue guard squad in formation in front of Jak
 ;;   (spawn-crimson-blue-guard-squad-debug 2)   (spawn-crimson-blue-guard-squad-debug 3)

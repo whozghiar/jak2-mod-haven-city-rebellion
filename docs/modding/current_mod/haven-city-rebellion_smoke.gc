@@ -14,7 +14,9 @@
 ;; The mod merges three former mods, each a city mode of its Mods menu page: Blue guards (Blue
 ;; Krimzon Guard), Peaceful city (Peaceful Haven City) and Rebellion (Haven City Rebellion).
 ;; Scenarios 1 to 7 test Rebellion, 10 Blue guards, 11 Peaceful city, 12 the three modes together,
-;; 13 the menu, 14 Rebellion's guard vehicles, citizens and music, 15 the guard vehicles' colors. Scenarios 10 and 11 name only what the standalone mod had too: a copy of this file
+;; 13 the menu, 14 Rebellion's guard vehicles, citizens and music, 15 the guard vehicles' colors,
+;; 16 the blue Hellcat's collision, 17 Peaceful city ending an alert, 18 Rebellion's ships and
+;; turrets. Scenarios 10 and 11 name only what the standalone mod had too: a copy of this file
 ;; with smoke-mode and *smoke-reskin-type* changed runs in the standalone mod, for a comparison.
 ;;
 ;; This file is compiled last into GAME. The city's code (CWI: traffic, guards, the modes) is
@@ -36,6 +38,9 @@
 (define-extern mod-city-vehicle-blue? (function process symbol))
 (define-extern *mod-city-war-music* symbol)
 (define-extern *mod-city-war-music-state* symbol)
+(define-extern mod-city-turret-foe (function process-drawable process-focusable))
+(define-extern find-nearest-enemy-guard (function process-focusable symbol float process-focusable))
+(define-extern *mod-crimson-blueguard-insurrection-menu* popup-menu-submenu)
 
 ;; The type of the Blue guards mode's guard. The standalone Blue Krimzon Guard mod named it
 ;; crimson-blue-guard: its copy of this file sets that.
@@ -619,8 +624,8 @@ red guard), its speech type and its name, and count them: blue lines, blue lines
 
 (defbehavior smoke-menu-shots process ()
   "Open the Mods menu, check that the three former mods have no entry of their own, go into the
-mod's page and take smoke-mods-menu, then into War zones (smoke-menu-war-zones) and War music
-(smoke-menu-war-music); close the menu."
+mod's page and take smoke-mods-menu, then into Rebellion (smoke-menu-rebellion), its War zones
+(smoke-menu-war-zones) and War music (smoke-menu-war-music); close the menu."
   (mods-menu-spawn!)
   (smoke-wait 0.5)
   (mods-menu-open!)
@@ -648,8 +653,13 @@ mod's page and take smoke-mods-menu, then into War zones (smoke-menu-war-zones) 
       (smoke-wait 1.0)
       (smoke-shot "mods-menu")
       (smoke-wait 1.0)
-      ;; War zones: the page's 4th entry, War music the 5th
-      (move-down! menu 3)
+      ;; Rebellion: the page's 3rd entry; War zones its 2nd, War music its 3rd
+      (move-down! menu 2)
+      (confirm! menu)
+      (smoke-wait 1.0)
+      (smoke-shot "menu-rebellion")
+      (smoke-wait 1.0)
+      (move-down! menu 1)
       (confirm! menu)
       (smoke-wait 1.0)
       (smoke-shot "menu-war-zones")
@@ -737,6 +747,164 @@ counts stay in *smoke-vehicles*."
     (format 0 "SMOKE vehicles blue ~D red ~D hostile ~D shooting ~D citizens ~D fleeing ~D~%"
             (-> c blue) (-> c red) (-> c hostile) (-> c shooting) (-> c citizens) (-> c fleeing))
     (format 0 "SMOKE music ~A (~A)~%" (-> *setting-control* user-target music) *mod-city-war-music-state*)
+    )
+  (none)
+  )
+
+;; ----------------------------------------------------------------------------
+;; Scenarios 16 to 18: collision, alert, ships and turrets
+;; ----------------------------------------------------------------------------
+
+;; smoke-find-vehicle's search state (a lambda captures no local variable)
+(define *smoke-want-blue?* #f)
+(define *smoke-want-type* 'hellcat)
+(define *smoke-found* (the-as process-drawable #f))
+(define *smoke-found-d* 0.0)
+
+(defun smoke-find-vehicle ((type-name symbol) (blue? symbol))
+  "The live guard vehicle of type type-name ('hellcat or 'guard-bike) and color blue? nearest to
+Jak, or #f."
+  (set! *smoke-want-blue?* blue?)
+  (set! *smoke-want-type* type-name)
+  (set! *smoke-found* #f)
+  (set! *smoke-found-d* (meters 100000))
+  (iterate-process-tree
+    *active-pool*
+    (lambda ((p process))
+      (when (and (= (-> p type symbol) *smoke-want-type*)
+                 (not (focus-test? (the-as process-focusable p) dead inactive))
+                 (= (not *smoke-want-blue?*) (not (mod-city-vehicle-blue? p)))
+                 *target*
+                 )
+        (let ((d (vector-vector-distance (-> (the-as process-drawable p) root trans) (target-pos 0))))
+          (when (< d *smoke-found-d*)
+            (set! *smoke-found-d* d)
+            (set! *smoke-found* (the-as process-drawable p))
+            )
+          )
+        )
+      )
+    *null-kernel-context*
+    )
+  *smoke-found*
+  )
+
+(define *smoke-mesh-prims* 0)
+(define *smoke-mesh-found* 0)
+
+(defun smoke-vehicle-meshes ((v process-drawable))
+  "Count v's mesh prims and those whose collision mesh was found (*smoke-mesh-prims*,
+*smoke-mesh-found*). Returns #t when every mesh prim has its mesh."
+  (set! *smoke-mesh-prims* 0)
+  (set! *smoke-mesh-found* 0)
+  (iterate-prims
+    (the-as collide-shape (-> v root))
+    (lambda ((prim collide-shape-prim))
+      (when (= (-> prim prim-core prim-type) (prim-type mesh))
+        (+! *smoke-mesh-prims* 1)
+        (if (-> (the-as collide-shape-prim-mesh prim) mesh)
+            (+! *smoke-mesh-found* 1)
+            )
+        )
+      (none)
+      )
+    )
+  (and (> *smoke-mesh-prims* 0) (= *smoke-mesh-prims* *smoke-mesh-found*))
+  )
+
+(defun smoke-probe-vehicle ((v process-drawable))
+  "Drop a 0.5 m sphere from 6 m above v's origin to 6 m below, against vehicle meshes only (the
+collision that Jak, his hits and his dark bomb meet). Returns #t when it hits v."
+  (let ((cq (new 'stack-no-clear 'collide-query)))
+    (set! (-> cq start-pos quad) (-> v root trans quad))
+    (+! (-> cq start-pos y) (meters 6))
+    (set-vector! (-> cq move-dist) 0.0 (meters -12) 0.0 1.0)
+    (set! (-> cq radius) 2048.0)
+    ;; the two list bits pick the lists of actors the probe walks (collide-cache.gc
+    ;; fill-from-fg-line-sphere); the vehicles are in the hit-by-player list
+    (set! (-> cq collide-with) (collide-spec vehicle-mesh hit-by-player-list hit-by-others-list))
+    (set! (-> cq ignore-process0) #f)
+    (set! (-> cq ignore-process1) #f)
+    (set! (-> cq ignore-pat) (new 'static 'pat-surface :noentity #x1 :probe #x1))
+    (set! (-> cq action-mask) (collide-action solid))
+    (let* ((t (fill-and-probe-using-line-sphere *collide-cache* cq))
+           (prim (the-as collide-shape-prim (-> cq best-other-tri collide-ptr)))
+           (hit (the-as process-drawable (and (>= t 0.0) prim (type? prim collide-shape-prim) (-> prim cshape process))))
+           )
+      (format 0 "SMOKE probe ~A t ~f hit ~A~%" (-> v type symbol) t (if hit (-> hit type symbol) 'nothing))
+      (the-as symbol (and hit (= hit v)))
+      )
+    )
+  )
+
+;; smoke-war-census's counts
+(deftype smoke-war-counts (structure)
+  ((shooting-ground  int32)
+   (turrets          int32)
+   (turrets-up       int32)
+   (turrets-on-ship  int32)
+   (turret-film      handle)
+   (turret-d         float)
+   )
+  )
+
+(define *smoke-war* (new 'static 'smoke-war-counts))
+
+(defun smoke-war-census ()
+  "Rebellion's war: the vehicles of smoke-vehicle-census, then those shooting (stop-and-shoot) with a
+guard of the other side on foot within 45 m (shooting-ground), the city's anti-air turrets (alive),
+those up (hostile) and those up with a blue guard vehicle in their range (mod-city-turret-foe:
+risen for a ship, Jak neither driving nor wanted). Keeps the turret nearest to Jak to film. Prints
+SMOKE war lines."
+  (smoke-vehicle-census)
+  (let ((c *smoke-war*))
+    (set! (-> c shooting-ground) 0)
+    (set! (-> c turrets) 0)
+    (set! (-> c turrets-up) 0)
+    (set! (-> c turrets-on-ship) 0)
+    (set! (-> c turret-film) (the-as handle #f))
+    (set! (-> c turret-d) (meters 100000))
+    (iterate-process-tree
+      *active-pool*
+      (lambda ((p process))
+        (let ((c *smoke-war*)
+              (tn (-> p type symbol))
+              (st (if (-> p next-state) (-> p next-state name)))
+              )
+          (when (and (or (= tn 'hellcat) (= tn 'guard-bike))
+                     (= st 'stop-and-shoot)
+                     (find-nearest-enemy-guard (the-as process-focusable p) (not (mod-city-vehicle-blue? p)) (meters 45))
+                     )
+            (+! (-> c shooting-ground) 1)
+            )
+          (when (= tn 'cty-guard-turret)
+            (+! (-> c turrets) 1)
+            (when (= st 'hostile)
+              (+! (-> c turrets-up) 1)
+              (if (mod-city-turret-foe (the-as process-drawable p))
+                  (+! (-> c turrets-on-ship) 1)
+                  )
+              )
+            (when *target*
+              (let ((d (vector-vector-distance (-> (the-as process-drawable p) root trans) (target-pos 0))))
+                (when (or (and (= st 'hostile) (not (= (-> c turret-film) (the-as handle #f)))
+                               (< d (-> c turret-d)))
+                          (and (= (-> c turret-film) (the-as handle #f)) (< d (-> c turret-d))))
+                  (set! (-> c turret-d) d)
+                  (set! (-> c turret-film) (process->handle p))
+                  )
+                )
+              )
+            )
+          )
+        )
+      *null-kernel-context*
+      )
+    ;; two lines: a format call takes 8 arguments at most
+    (format 0 "SMOKE war guards blue ~D red ~D ships shooting-ground ~D~%"
+            (mod-city-count-active-blue) (mod-city-count-active-red) (-> c shooting-ground))
+    (format 0 "SMOKE war turrets ~D up ~D on-ship ~D nearest ~M~%"
+            (-> c turrets) (-> c turrets-up) (-> c turrets-on-ship) (-> c turret-d))
     )
   (none)
   )
@@ -976,8 +1144,12 @@ counts stay in *smoke-vehicles*."
                   (and (> (-> *smoke-census* red) 0) (zero? (-> *smoke-census* blue)) (zero? (-> *smoke-census* reskin))))
      )
     ((13)
-     ;; M1: the mod's page of the Mods menu (retail boot: pictures for the docs)
+     ;; M1: the mod's page of the Mods menu (pictures for the docs). Rebellion on first: War zones
+     ;; and War music are greyed while it is off.
+     (smoke-mode 'insurrection)
+     (smoke-wait 5)
      (smoke-menu-shots)
+     (smoke-mode #f)
      )
     ((14)
      ;; V1: Rebellion's war zone. Guard vehicles of both colors fight the other side's guards, a few
@@ -1067,6 +1239,130 @@ counts stay in *smoke-vehicles*."
            )
          )
        )
+     )
+    ((16)
+     ;; H1: the blue Hellcat's collision. Blue guards: the nearest blue Hellcat's mesh prim has its
+     ;; collision mesh, and a sphere dropped through it against vehicle meshes hits it (Jak walked
+     ;; through it and his hits missed it before). All off: the same on a red Hellcat, as stock.
+     (dotimes (i 2)
+       (smoke-mode (if (zero? i) 'blue #f))
+       (smoke-wait 20)
+       (let ((t0 (current-time)))
+         (until (or (smoke-find-vehicle 'hellcat (zero? i)) (time-elapsed? t0 (seconds 60)))
+           (smoke-wait 1)
+           )
+         )
+       (let ((v (smoke-find-vehicle 'hellcat (zero? i))))
+         (smoke-check (if (zero? i) "Blue guards: a blue Hellcat is out" "all off: a red Hellcat is out")
+                      (the-as symbol v))
+         (when v
+           (let ((meshes? (smoke-vehicle-meshes v)))
+             (format 0 "SMOKE hellcat ~A mesh prims ~D with a mesh ~D~%" (if (zero? i) "blue" "red")
+                     *smoke-mesh-prims* *smoke-mesh-found*)
+             (smoke-check (if (zero? i) "Blue guards: the blue Hellcat's mesh prim has its collision mesh"
+                                        "all off: the red Hellcat's mesh prim has its collision mesh")
+                          meshes?)
+             )
+           (smoke-check (if (zero? i) "Blue guards: a probe against vehicle meshes hits the blue Hellcat"
+                                      "all off: a probe against vehicle meshes hits the red Hellcat")
+                        (smoke-probe-vehicle v))
+           (when (zero? i)
+             (smoke-jak-watch v)
+             (smoke-wait 1)
+             (smoke-shot "h1-blue-hellcat")
+             (smoke-wait 1)
+             )
+           )
+         )
+       )
+     )
+    ((17)
+     ;; P2: Peaceful city ends an alert raised before. All off, the alert set to 2; Peaceful city
+     ;; switched on from the menu's function: the alert back to 0, the alarm and the wanted flash off.
+     (smoke-mode #f)
+     (smoke-wait 5)
+     (send-event *traffic-manager* 'set-alert-level 2)
+     (smoke-wait 3)
+     (let ((before (the-as int (send-event *traffic-manager* 'get-alert-level))))
+       (format 0 "SMOKE alert before ~D wanted-flash ~A~%" before (-> *game-info* wanted-flash))
+       (smoke-check "the alert is up before Peaceful city" (> before 0))
+       )
+     (smoke-mode 'peaceful)
+     (smoke-wait 3)
+     (let ((after (the-as int (send-event *traffic-manager* 'get-alert-level))))
+       (format 0 "SMOKE alert after ~D wanted-flash ~A~%" after (-> *game-info* wanted-flash))
+       (smoke-check "Peaceful city: the alert is over" (zero? after))
+       (smoke-check "Peaceful city: the wanted flash is off" (not (-> *game-info* wanted-flash)))
+       )
+     (smoke-mode #f)
+     )
+    ((18)
+     ;; W1: Rebellion's war. The menu: Rebellion is a page holding Enabled, War zones and War music.
+     ;; In the war zone: guards half blue half red, several guard vehicles of each color, vehicles
+     ;; shooting the other side's guards on foot, and the red anti-air turrets risen for blue ships.
+     (let ((top (-> *mod-crimson-blueguard-insurrection-menu* entries))
+           (reb-ok? #f)
+           )
+       (when (= (-> top length) 3)
+         (let ((reb (-> top 2)))
+           (when (and (= (-> reb type) popup-menu-submenu) (string= (-> reb label) "Rebellion"))
+             (let ((e (-> (the-as popup-menu-submenu reb) entries)))
+               (set! reb-ok? (and (= (-> e length) 3)
+                                  (string= (-> e 0 label) "Enabled")
+                                  (string= (-> e 1 label) "War zones")
+                                  (string= (-> e 2 label) "War music")
+                                  )
+                     )
+               )
+             )
+           )
+         )
+       (format 0 "SMOKE menu page entries ~D~%" (-> top length))
+       (smoke-check "menu: War zones and War music only in the Rebellion page" reb-ok?)
+       )
+     (smoke-mode 'insurrection)
+     (smoke-wait 30)
+     ;; The Industrial section's one turret (cty-guard-turret-3, ctyinda, at 1043 8 1015 m, facing
+     ;; -40 degrees) is 134 m from ctyinda-start, out of the city's visibility there, so it is never
+     ;; born: stand Jak 12 m in front of it, where the war goes on around him.
+     (when *target*
+       (let ((pos (new 'stack-no-clear 'vector)))
+         (set-vector! pos (meters 1035.2) (meters 10.0) (meters 1024.2) 1.0)
+         (move-to-point! (-> *target* control) pos)
+         (send-event *camera* 'teleport)
+         )
+       )
+     (smoke-wait 15)
+     (let ((most-blue 0)
+           (most-red 0)
+           (ground 0)
+           (on-ship 0)
+           (t0 (current-time))
+           )
+       (until (time-elapsed? t0 (seconds 120))
+         (smoke-war-census)
+         (set! most-blue (max most-blue (-> *smoke-vehicles* blue)))
+         (set! most-red (max most-red (-> *smoke-vehicles* red)))
+         (set! ground (max ground (-> *smoke-war* shooting-ground)))
+         (set! on-ship (max on-ship (-> *smoke-war* turrets-on-ship)))
+         (when (and (> (-> *smoke-war* turrets-on-ship) 0) (handle->process (-> *smoke-war* turret-film)))
+           (smoke-jak-watch (the-as process-drawable (handle->process (-> *smoke-war* turret-film))))
+           (smoke-wait 1)
+           (smoke-shot "w1-turret-up")
+           (smoke-wait 1)
+           )
+         (smoke-wait 4)
+         )
+       (format 0 "SMOKE war most blue ships ~D red ships ~D shooting-ground ~D turrets on ships ~D~%"
+               most-blue most-red ground on-ship)
+       (smoke-check "Rebellion: guards half blue" (let ((b (mod-city-count-active-blue)) (r (mod-city-count-active-red)))
+                                                    (and (> b 0) (>= (* 10 b) (* 4 (+ b r))))))
+       (smoke-check "Rebellion: more than one blue ship at once" (> most-blue 1))
+       (smoke-check "Rebellion: more than one red ship at once" (> most-red 1))
+       (smoke-check "Rebellion: ships shoot the other side's guards on foot" (> ground 0))
+       (smoke-check "Rebellion: a red turret rose for a blue ship" (> on-ship 0))
+       )
+     (smoke-mode #f)
      )
     )
   (format 0 "SMOKE DONE~%")
