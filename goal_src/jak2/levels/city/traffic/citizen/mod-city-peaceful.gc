@@ -149,9 +149,10 @@
 ;; ------------------------------------------------------------------------------------------------
 
 (defun mod-pea-guard-activate ((this traffic-tracker) (ttype traffic-type))
-  "*mod-city-guard-activate-hook* under City Peaceful: the crimson-guard pool is an id-parity
-   blue+red mix; pull a BLUE process out of it so ambient guards patrol as blue squads (fall back
-   to any process if no blue is momentarily inactive, rather than stalling the spawner)."
+  "*mod-city-guard-activate-hook* under City Peaceful: pull a BLUE process out of the crimson-guard
+   pool so ambient guards patrol as blue squads. The pool is all blue under City Peaceful
+   (mod-city-guard-spawn-blue?); the fallback to any process only matters for a pool built before
+   the mode, which the Mods menu rebuilds at once."
   (let ((v1-2 (-> this traffic object-type-info-array ttype))
         (chosen-h (the-as handle #f))
         )

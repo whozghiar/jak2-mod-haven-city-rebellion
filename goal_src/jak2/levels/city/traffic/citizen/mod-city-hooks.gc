@@ -40,11 +40,12 @@
 
 (defun mod-city-guard-spawn-blue? ((params traffic-object-spawn-params))
   "*mod-city-guard-spawn-blue-hook*: should the traffic build this guard-pool process as a blue
-   guard? City Insurrection: its district rule (mod-ins-guard-spawn-blue?). City Peaceful: an
-   id-parity blue/red mix, about half of each pool. Both off: #f, a stock red guard every time."
+   guard? City Insurrection: its district rule (mod-ins-guard-spawn-blue?). City Peaceful: always,
+   no red nor yellow guard walks its streets (a red one Jak hit raised the alert, and the alert
+   turned every guard on him). Both off: #f, a stock red guard every time."
   (cond
     (*mod-city-insurrection?* (mod-ins-guard-spawn-blue? params))
-    (*mod-city-peaceful?* (logtest? (-> params id) 1))
+    (*mod-city-peaceful?* #t)
     (else #f)
     )
   )
@@ -81,8 +82,13 @@
 ;; --- City Insurrection dispatch (flag-guarded so a toggle-off is exactly the stock behaviour) --
 
 (defun mod-city-ins-alert-blocked? ()
-  "*mod-city-alert-blocked-hook*: City Insurrection's alert-free zones; #f (alerts rise) otherwise."
-  (and *mod-city-insurrection?* (mod-ins-alert-blocked?))
+  "*mod-city-alert-blocked-hook*: no alert rises in City Peaceful (Dark Jak, a stolen car, any
+   ambient crime: the city has only blue guards, who never hunt Jak for the city) nor in City
+   Insurrection's alert-free zones; #f (alerts rise) otherwise. A mission's own set-alert-level is
+   not this path and still works."
+  (or *mod-city-peaceful?*
+      (and *mod-city-insurrection?* (mod-ins-alert-blocked?))
+      )
   )
 
 (defun mod-city-ins-guard-activated? ((this crimson-guard) (params traffic-object-spawn-params))

@@ -794,16 +794,23 @@
   (none)
   )
 
+;; MOD haven-city-rebellion: Rebellion's blue guard vehicles never take Jak as their foe
+;; (mod-city-insurrection.gc, CWI, linked before any vehicle runs)
+(define-extern mod-city-war-vehicle-spares? (function process process symbol))
+
 (defmethod vehicle-method-134 ((this vehicle-guard) (arg0 process))
   "Stubbed"
-  (set! (-> this pursuit-target) (process->handle arg0))
-  (logior! (-> this flags) (rigid-body-object-flag alert))
-  ;; The two lines above are this vehicle's OWN reaction -- they are what makes active:post run
-  ;; vehicle-guard-method-150 -> vehicle-method-108 -> hostile -> stop-and-shoot. Only the
-  ;; city-wide alert below is optional, so a mode that vetoes it gets a lone retaliating gunship
-  ;; instead of a whole city turning hostile. Default hook returns #f (retail behaviour).
-  (when (not (*mod-city-vehicle-alert-blocked-hook* this))
-    (vehicle-method-111 this 2 (the-as target arg0))
+  ;; MOD haven-city-rebellion: a blue vehicle under Rebellion ignores Jak's hits and rams
+  (when (not (mod-city-war-vehicle-spares? this arg0))
+    (set! (-> this pursuit-target) (process->handle arg0))
+    (logior! (-> this flags) (rigid-body-object-flag alert))
+    ;; The two lines above are this vehicle's OWN reaction -- they are what makes active:post run
+    ;; vehicle-guard-method-150 -> vehicle-method-108 -> hostile -> stop-and-shoot. Only the
+    ;; city-wide alert below is optional, so a mode that vetoes it gets a lone retaliating gunship
+    ;; instead of a whole city turning hostile. Default hook returns #f (retail behaviour).
+    (when (not (*mod-city-vehicle-alert-blocked-hook* this))
+      (vehicle-method-111 this 2 (the-as target arg0))
+      )
     )
   0
   (none)
@@ -851,6 +858,8 @@
                 (not (logtest? (rigid-body-object-flag alert) (-> this flags)))
                 (logtest? (rigid-body-object-flag ai-driving) (-> this flags))
                 (>= (the-as uint (get-alert-level (-> this controller traffic))) (the-as uint 2))
+                ;; MOD haven-city-rebellion: a blue vehicle under Rebellion joins no hunt for Jak
+                (not (mod-city-war-vehicle-spares? this (the-as process (-> arg3 param 0))))
                 )
        (logior! (-> this flags) (rigid-body-object-flag alert))
        (let ((v0-4 (the-as object (process->handle (the-as process (-> arg3 param 0))))))

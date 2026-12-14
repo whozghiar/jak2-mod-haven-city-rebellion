@@ -27,14 +27,15 @@
                                "darkguard-armshield", "darkguard-headshield", "darkguard-shouldershield"]}
     },
     // the blue guard vehicles: Jak 2's Hellcat and guard bike as ripped (joints, idle clip, every
-    // primitive), the red of their hull images turned to the blue guards' blue. Drawn when the
+    // primitive), the red of their hull images turned to the blue guards' blue (the Hellcat's
+    // gauge and windshield frame included: every red part). Drawn when the
     // mode makes a guard vehicle blue (crimson-blue-guard.gc, mod-city-vehicle-skeleton).
     "hellcat-blue": {
       "level": "common",
       "mesh": "jak2/lwidea/hellcat-lod0.glb",
       "recolor": {"hues": [-25, 25], "rotate": 216, "min_saturation": 0.2, "value": 0.88,
-                  "textures": ["backThing01", "dash01", "hood01", "jetTop01", "kcfrontend01", "stripe03",
-                               "wing01", "wing02"]}
+                  "textures": ["backThing01", "dash01", "gauge01", "hood01", "jetTop01", "kcfrontend01", "stripe03",
+                               "windshield01", "wing01", "wing02"]}
     },
     "crimson-bike-blue": {
       "level": "common",

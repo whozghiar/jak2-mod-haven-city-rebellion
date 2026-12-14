@@ -77,9 +77,10 @@
 (defun mod-rising-resistance-set-mode ((mode symbol))
   "Switch the mod's city mode from the Mods menu: mode is 'blue (Blue guards), 'peaceful (City
    Peaceful), 'insurrection (City Insurrection) or #f (all off). The chosen mode goes on and the two
-   others off (they exclude each other); leaving City Insurrection stops its war music; City
-   Peaceful ends an alert raised before (mod-pea-alert-reset). Then the city's traffic is rebuilt,
-   so the change shows within a second or two. Returns nothing."
+   others off (they exclude each other); leaving City Insurrection stops its war music; every
+   change ends an alert raised before (mod-pea-alert-reset), so no mode inherits another's hunt.
+   Then the city's traffic is rebuilt, so the change shows within a second or two. Returns
+   nothing."
   (let ((was-insurrection? *mod-city-insurrection?*))
     (set! *mod-city-blue-guards?* (= mode 'blue))
     (set! *mod-city-peaceful?* (= mode 'peaceful))
@@ -89,7 +90,7 @@
       )
     )
   ;; the alert's functions are in the city's code (CWI): only while the city's traffic runs
-  (when (and *mod-city-peaceful?* *traffic-manager*)
+  (when *traffic-manager*
     (mod-pea-alert-reset)
     )
   (mod-crimson-blueguard-insurrection-rebuild-guards)

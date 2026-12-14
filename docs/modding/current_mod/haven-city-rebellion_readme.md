@@ -366,6 +366,7 @@ without raising the alert ("Reciprocal retaliation", §9.3).
 | `goal_src/jak2/levels/city/traffic/traffic-manager.gc`, `vehicle/vehicle-rider.gc` | the guard pools build `crimson-blue-guard-reskin` while `*mod-city-blue-guards?*` is on; pilots take `skel-crimson-blue-guard-rider` | the Blue guards mode (§9.1) |
 | `goal_src/jak2/levels/city/traffic/citizen/mod-city-peaceful.gc`, `mod-city-hooks.gc` | Peaceful city's hooks; the dispatcher that sends every `*mod-city-*-hook*` to the mode that is on, stock with all three off | Peaceful city (§9.2) next to Rebellion |
 | `goal_src/jak2/levels/city/traffic/traffic-manager.gc` | `*mod-city-insurrection?*` gate added to: `traffic-want-counts` slots 18/19 (`(if *mod-city-insurrection?* 8 4)` / `… 8 3)`), and the `spawn-all` dark-guard roll's pool-0/2 extension | OFF ⇒ retail want-counts and retail dark-guard eligibility |
+| `goal_src/jak2/levels/city/traffic/vehicle/vehicle-guard.gc` | `vehicle-method-134` and the `'alert-begin` case ask `mod-city-war-vehicle-spares?` before taking Jak as their foe | Rebellion's blue ships never hunt Jak (§9.3); `#f` with Rebellion off |
 | `goal_src/jak2/levels/city/traffic/citizen/guard.gc` | `*mod-city-insurrection?*` gate added to every previously-ungated addition: the `'touched`/`'touch` melee case, the `'traffic-activate` intercept, `crimson-guard-method-214`'s grenade branch, the `dead` traffic-target drop, guard-type-2 ranged-fire eligibility, the 3→2/0 burst-count change, and both `event-self 'touched` cshape-init sets | OFF ⇒ every stock `crimson-guard` behaves byte-for-byte like retail |
 
 **Native non-regression:** with `*mod-city-insurrection?*` `#f` (the shipped default) Haven City is
@@ -437,6 +438,9 @@ custom art-group link path in `joint.gc`/`level.gc` is inert. The C++
 | Red guard clips and death (§3.3, §3.4) | ✅ done, smoke tests T2 and T3 |
 | Blue guards mode (every guard blue, red behavior, grenade launcher, blue pilots) | ✅ done, smoke test B1 |
 | Peaceful city patrol squads (2-3 members, formation navigation, adaptive speed, leader promotion) | ✅ done, smoke test P1 |
+| Peaceful city all blue, no alert; every mode change ends an alert | ✅ done, smoke test P3 |
+| Rebellion's blue ships never hunt Jak; red ships take blue guards, blue ships red and yellow ones | ✅ done, smoke test W2 |
+| Blue Hellcat: the stock model repainted, every red part blue | ✅ done, smoke test H2 |
 | Squad mutual defense & Faction friendly-fire immunity | ✅ done: blue members and projectiles are immune to friendly fire; a squad defends a member (Peaceful city) |
 | Squad weapon loadout diversity | ✅ done (Peaceful city) |
 | Faithful Crimson Guard combat AI | ✅ done, verified in-game: standoff distance (~6.5m–9m), reactive laser bursts/parabolic grenades as soon as LOS is acquired (up to 50m), evasive sideways rolls, emergency-only close attack (< 2.5m) followed by evasive recovery roll |
@@ -470,10 +474,11 @@ Rebellion stops its war music: `mod-city-war-music-stop` removes the `music` and
 settings from `*traffic-manager*` by name, since `remove-setting!` removes only the calling
 process's and the menu runs in its own), then `'kill-all` + `'spawn-all` on the traffic manager rebuilds every
 pool, plus the war zone's purge when Jak stands in one. The guards change within a second or two,
-without a reload. Switching Peaceful city on also ends an alert raised before
-(`mod-pea-alert-reset`, `mod-city-peaceful.gc`: the alert level set to 0, and the traffic engine's
-next `update-alert-state` runs the stock end of alert: alarm and wanted flash off, `'alert-end` to
-the guards). With the three modes off, Haven City is stock Jak 2.
+without a reload. Every switch, all off included, also ends an alert raised before, so no mode
+inherits another's hunt (`mod-pea-alert-reset`, `mod-city-peaceful.gc`: the alert level set to 0,
+and the traffic engine's next `update-alert-state` runs the stock end of alert: alarm and wanted
+flash off, `'alert-end` to the guards and guard vehicles). With the three modes off, Haven City is
+stock Jak 2.
 
 ### 9.1 Blue guards
 Every ambient guard on foot spawns as `crimson-blue-guard-reskin` (`crimson-blue-guard.gc`), a
@@ -488,10 +493,13 @@ view cone, `mod-city-guard-vehicle-icon`). `traffic-manager.gc`'s two guard pool
 reskin first while the flag is on.
 
 ### 9.2 Peaceful city
-In `mod-city-peaceful.gc`, through the `*mod-city-*-hook*` layer (`mod-city-hooks.gc`). The guard
-pools are an id-parity mix (odd spawn ids build a `crimson-blue-guard`), and a blue one goes out
-first whenever one is free (`mod-pea-guard-activate`). Guard bike and Hellcat want-counts are 8 and
-8 (stock 4 and 3). When on:
+In `mod-city-peaceful.gc`, through the `*mod-city-*-hook*` layer (`mod-city-hooks.gc`). Every
+guard of the two guard pools is a `crimson-blue-guard` (`mod-city-guard-spawn-blue?`): no red or
+yellow guard walks the city, so none can raise an alert that would turn the others on Jak. No
+alert rises either: `mod-city-ins-alert-blocked?` (`*mod-city-alert-blocked-hook*`) blocks
+`increase-alert-level`, the one path of crimes, Dark Jak and stolen cars; a mission's own
+`set-alert-level` still works. Guard bike and Hellcat want-counts are 8 and 8 (stock 4 and 3). When
+on:
 - **Ambient Patrol Squads:** blue guards spawn in tight 2-to-3 member squads walking Haven City in
   formation (wingmen offset relative to the leader's rotation quaternion). Followers dynamically
   accelerate (up to 1.5×) or slow down (0.85×) to keep rank, and automatically promote follower 1
@@ -593,7 +601,8 @@ When toggled on in the Mods menu:
   (`mod-ins-vehicle-activate`). A vehicle with no live foe, neither chasing nor driven by Jak,
   takes the nearest guard of the other side within 100 m (`*mod-city-war-vehicle-range*`) as its
   pursuit target and raises its alert flag, so the stock pursuit runs: in range (45 m) it stops
-  and fires guard bolts. With its foe down and none in range it gets `'end-pursuit`. A citizen
+  and fires guard bolts. A red vehicle takes a blue guard, a blue one a red or yellow guard
+  (`find-nearest-enemy-guard`: any `crimson-guard` that is not a `crimson-blue-guard`). With its foe down and none in range it gets `'end-pursuit`. A citizen
   within 40 m of a guard (`*mod-city-war-panic-range*`) gets `'panic` with a sphere at that guard
   and runs away. A vehicle's side is its art group (`mod-city-faction-blue?`). Up to
   `*mod-city-war-vehicle-count*` (5) of each type fly at once: the war zone sets the guard bike's and
@@ -601,6 +610,11 @@ When toggled on in the Mods menu:
   `*alert-level-settings*` caps both at 1 and `update-alert-state` rewrites them every frame before
   `*mod-city-traffic-update-hook*` runs. Smoke test W1: 5 blue and 5 red vehicles out, up to 4 of
   them shooting a guard of the other side on foot at once.
+- **Blue ships spare Jak** (`mod-city-war-vehicle-spares?`, called from `vehicle-guard.gc`): a
+  guard vehicle takes Jak as its foe from two places, `vehicle-method-134` (Jak hits or rams it)
+  and its `'alert-begin` event (the city alert at 2 or more, sent by `send-alert-events`). Under
+  Rebellion a blue vehicle refuses both, in every district, and the war scan makes a blue vehicle
+  that still chases Jak drop him. Red vehicles keep the stock behavior.
 - **Red turrets against blue ships** (`mod-city-turret-foe`, `mod-city-turret-foe?`,
   `mod-city-turret-foe-down?`, hooked in `ctywide-obs.gc`): in Rebellion the city's anti-air turrets
   (`cty-guard-turret`) rise for the nearest blue guard bike or Hellcat within 100 m
@@ -709,8 +723,12 @@ is the way to actually use it, if the budget above ever allows a third pool.
 ## 10. Blue guard vehicles
 
 The guard bike and the Hellcat have blue copies, made from the player's disc like the blue guard:
-`models.jsonc` rips `LWIDEA.DGO` and recolors the red of `hellcat-lod0.glb` (8 textures) and
-`crimson-bike-lod0.glb` (3 textures) to blue (hues -25 to 25 rotated 216 degrees). `game.gp` builds
+`models.jsonc` rips `LWIDEA.DGO` and recolors the red of `hellcat-lod0.glb` (10 textures: the
+hull, wings, jets, stripes, dashboard, gauge and windshield frame) and `crimson-bike-lod0.glb`
+(3 textures) to blue (hues -25 to 25 rotated 216 degrees, brightness 0.88). Nothing else changes:
+the blue Hellcat's mesh has the stock one's 89 primitives and 4014 triangles, its 6 joints the
+stock bind poses, and none of its images keeps a red pixel (hue within 25 degrees of red,
+saturation 0.35 or more). `game.gp` builds
 them with `build-actor` (`hellcat-blue-ag.go`, `crimson-bike-blue-ag.go`), stored next to the stock
 art in `lwidea`, `lwideb` and `lwidec`. The repository holds no vehicle file.
 
@@ -738,7 +756,12 @@ art in `lwidea`, `lwideb` and `lwidec`. The repository holds no vehicle file.
 
 Smoke test V2: two blue vehicles and no red one in Blue guards and Peaceful, one red and no blue
 with the modes off. Smoke test H1: the blue Hellcat's mesh prim has its mesh, and a probe
-against vehicle meshes hits it, as it hits a red one.
+against vehicle meshes hits it, as it hits a red one. Smoke test H2: a stock and a blue Hellcat
+parked side by side (`vehicle-spawn`, behavior 0, the Blue guards flag set for the blue one's
+build alone) have equal joints, shadow and bounds, and the same outline in pictures taken from the
+same place.
+
+![A stock red Hellcat and a blue one, parked side by side](../../img/mod/hellcats-red-blue.jpg)
 
 ---
 *(AI-assisted)*

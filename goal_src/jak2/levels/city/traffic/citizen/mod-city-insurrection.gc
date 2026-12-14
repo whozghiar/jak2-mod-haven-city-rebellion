@@ -843,14 +843,35 @@
 ;; how close a guard makes a citizen flee (40 m)
 (define *mod-city-war-panic-range* 163840.0)
 
+(defun mod-city-war-vehicle-spares? ((v process) (p process))
+  "Must guard vehicle v leave p alone? Under City Insurrection a blue (Freedom Fighters) vehicle
+   never takes Jak as its foe: neither the city alert ('alert-begin) nor Jak's hits and rams
+   (vehicle-method-134) send it after him, wherever he is; it fights the red and yellow guards
+   (mod-city-war-scan). Called by vehicle-guard.gc. Returns #t to refuse p, #f otherwise (always #f
+   with the mode off: the stock behavior)."
+  (the-as symbol (and *mod-city-insurrection?*
+                      p
+                      (logtest? (-> p mask) (process-mask target))
+                      (mod-city-vehicle-blue? v)
+                      )
+          )
+  )
+
+(defun mod-city-vehicle-foe ((v process))
+  "The process guard vehicle v pursues (its pursuit-target), or #f. Used by mod-city-war-scan and
+   by the smoke tests, which cannot name vehicle-guard (compiled into GAME, before CWI)."
+  (handle->process (-> (the-as vehicle-guard v) pursuit-target))
+  )
+
 (defun mod-city-war-scan ((engine traffic-engine))
   "In the war zone, twice a second: each guard vehicle with no live foe takes the nearest guard of
    the other side within *mod-city-war-vehicle-range* as its pursuit target (a blue vehicle a red
    guard, a red one a blue guard), which the stock pursuit then chases and shoots
    (vehicle-guard-method-150: a target that is not Jak is always in sight); with none in range, a
-   vehicle whose foe went down ends its pursuit. A vehicle that chases Jak or that Jak drives is left
-   alone. Each citizen near a guard (*mod-city-war-panic-range*) panics and runs away from him (the
-   civilian's 'panic event). Returns nothing."
+   vehicle whose foe went down ends its pursuit. A red vehicle that chases Jak, and a vehicle Jak
+   drives, are left alone; a blue one chasing Jak drops him (mod-city-war-vehicle-spares?). Each
+   citizen near a guard (*mod-city-war-panic-range*) panics and runs away from him (the civilian's
+   'panic event). Returns nothing."
   (let ((now (-> *display* base-clock frame-counter)))
     (when (>= (- now *mod-city-war-scan-time*) (seconds 0.5))
       (set! *mod-city-war-scan-time* now)
@@ -866,8 +887,12 @@
                            (not (focus-test? v dead inactive))
                            (not (logtest? (-> v flags) (rigid-body-object-flag player-driving)))
                            )
-                  (let ((foe (the-as process-focusable (handle->process (-> v pursuit-target)))))
-                    (when (or (not foe) (and (!= foe *target*) (focus-test? foe dead inactive)))
+                  (let ((foe (the-as process-focusable (mod-city-vehicle-foe v))))
+                    (when (or (not foe)
+                              (and (!= foe *target*) (focus-test? foe dead inactive))
+                              ;; a blue vehicle that took Jak before Rebellion lets him go
+                              (and (= foe *target*) (mod-city-vehicle-blue? v))
+                              )
                       (let ((new-foe (find-nearest-enemy-guard v (not (mod-city-vehicle-blue? v)) *mod-city-war-vehicle-range*)))
                         (cond
                           (new-foe
