@@ -17,7 +17,9 @@
 ;; 13 the menu, 14 Rebellion's guard vehicles, citizens and music, 15 the guard vehicles' colors,
 ;; 16 the blue Hellcat's collision, 17 Peaceful city ending an alert, 18 Rebellion's ships and
 ;; turrets, 19 the blue Hellcat beside the red one, 20 the alert at a mode change and Peaceful
-;; city's guards, 21 the ships' foes. Scenarios 10 and 11 name only what the standalone mod had too: a copy of this file
+;; city's guards, 21 the ships' foes, 22 the ships' fire, 23 the pilot of a stolen vehicle, 24 the
+;; war in each district, 25 the red guards against Jak, 26 the blue vehicles up close, 27 a war
+;; zone switched on where Jak stands. Scenarios 10 and 11 name only what the standalone mod had too: a copy of this file
 ;; with smoke-mode and *smoke-reskin-type* changed runs in the standalone mod, for a comparison.
 ;;
 ;; This file is compiled last into GAME. The city's code (CWI: traffic, guards, the modes) is
@@ -931,8 +933,12 @@ SMOKE war lines."
 
 (define *smoke-pair* (new 'static 'smoke-hellcat-pair))
 
+;; the vehicle type smoke-park-hellcat parks: 'hellcat or 'guard-bike
+(define *smoke-park-type* 'hellcat)
+
 (defun smoke-park-hellcat ((blue? symbol) (offset float))
-  "Park a pilotless Hellcat (traffic behavior 0: a parked vehicle, as the city's) offset units along
+  "Park a pilotless Hellcat, or guard bike when *smoke-park-type* is 'guard-bike (traffic behavior
+0: a parked vehicle, as the city's) offset units along
 *smoke-pair*'s side vector from its center, 1 m up, its nose along *smoke-pair*'s nose vector.
 blue? #t sets the Blue guards mode's flag for the build alone, so the mod's skeleton hook
 (mod-city-guard-vehicle-skeleton) draws it with the blue model; #f gives the stock red one. Returns
@@ -940,14 +946,14 @@ the vehicle or #f."
   (let ((prm (new 'stack 'traffic-object-spawn-params))
         (blue-before *mod-city-blue-guards?*)
         )
-    (set! (-> prm object-type) (traffic-type hellcat))
+    (set! (-> prm object-type) (if (= *smoke-park-type* 'guard-bike) (traffic-type guard-bike) (traffic-type hellcat)))
     (set! (-> prm behavior) (the-as uint 0))
     (vector+float*! (-> prm position) (-> *smoke-pair* center) (-> *smoke-pair* side) offset)
     (set! (-> prm position w) 1.0)
     (+! (-> prm position y) (meters 1))
     (forward-up-nopitch->quaternion (-> prm rotation) (-> *smoke-pair* nose) *up-vector*)
     (set! *mod-city-blue-guards?* blue?)
-    (let ((v (vehicle-spawn *traffic-manager* (the-as type (-> 'hellcat value)) prm)))
+    (let ((v (vehicle-spawn *traffic-manager* (the-as type (-> *smoke-park-type* value)) prm)))
       (set! *mod-city-blue-guards?* blue-before)
       v
       )
@@ -1201,6 +1207,334 @@ same-side: a vehicle on a guard of its own color. Prints one SMOKE foes line; th
             (-> c blue) (-> c red) (-> c blue-on-jak) (-> c red-on-jak))
     (format 0 "SMOKE foes blue-on-red ~D red-on-blue ~D same-side ~D~%"
             (-> c blue-on-red) (-> c red-on-blue) (-> c same-side))
+    )
+  (none)
+  )
+
+;; ----------------------------------------------------------------------------
+;; Scenarios 22 to 26: the ships' fire by type and color, the pilot thrown off a stolen vehicle,
+;; the war in each district, the red guards against Jak, the blue vehicles' intact look
+;; ----------------------------------------------------------------------------
+
+(define-extern *mod-city-conflict-mask* int)
+(define-extern city-level-name-at-pos (function vector symbol))
+(define-extern city-district->mask (function symbol int))
+(define-extern mod-crimson-blueguard-insurrection-toggle-district (function symbol none))
+
+;; smoke-ship-census's counts, per kind: 0 red bike, 1 blue bike, 2 red Hellcat, 3 blue Hellcat
+(deftype smoke-ship-counts (structure)
+  ((n      int32  4)
+   (chase  int32  4)
+   (near   int32  4)
+   (shoot  int32  4)
+   (shots  int32  4)
+   (jak    int32  4)
+   (detail symbol)
+   )
+  )
+
+(define *smoke-ships* (new 'static 'smoke-ship-counts))
+
+(defun smoke-ship-kind ((p process))
+  "The kind of guard vehicle p for *smoke-ships*: 0 red bike, 1 blue bike, 2 red Hellcat, 3 blue
+Hellcat, -1 for anything else."
+  (cond
+    ((= (-> p type symbol) 'guard-bike) (if (mod-city-vehicle-blue? p) 1 0))
+    ((= (-> p type symbol) 'hellcat) (if (mod-city-vehicle-blue? p) 3 2))
+    (else -1)
+    )
+  )
+
+(defun smoke-ship-census ()
+  "Add one sample to *smoke-ships*: per kind of live guard vehicle (smoke-ship-kind), how many there
+are (n), pursue a guard on foot (chase), have it within 45 m (near), stand shooting (state
+stop-and-shoot: shoot), pursue Jak (jak), and the guard-shot bolts in flight they fired (shots, the
+bolt's parent is its vehicle). With detail set, prints one SMOKE ship line per red Hellcat: its
+state, foe, distance and height above it."
+  (iterate-process-tree
+    *active-pool*
+    (lambda ((p process))
+      (let ((c *smoke-ships*)
+            (tn (-> p type symbol))
+            )
+        (cond
+          ((= tn 'guard-shot)
+           (let* ((par (the-as process (ppointer->process (-> p parent))))
+                  (k (if par (smoke-ship-kind par) -1))
+                  )
+             (if (>= k 0)
+                 (+! (-> c shots k) 1)
+                 )
+             )
+           )
+          ((>= (smoke-ship-kind p) 0)
+           (when (not (focus-test? (the-as process-focusable p) dead inactive))
+             (let* ((k (smoke-ship-kind p))
+                    (foe (the-as process-drawable (mod-city-vehicle-foe p)))
+                    (ft (if foe (-> foe type symbol)))
+                    (st (if (-> p next-state) (-> p next-state name)))
+                    (d (if foe (vector-vector-distance (-> foe root trans) (-> (the-as process-drawable p) root trans)) 0.0))
+                    )
+               (+! (-> c n k) 1)
+               (if (= st 'stop-and-shoot)
+                   (+! (-> c shoot k) 1)
+                   )
+               (cond
+                 ((= foe *target*)
+                  (+! (-> c jak k) 1)
+                  )
+                 ((or (= ft 'crimson-guard) (= ft 'crimson-blue-guard))
+                  (+! (-> c chase k) 1)
+                  (if (< d (meters 45))
+                      (+! (-> c near k) 1)
+                      )
+                  )
+                 )
+               (when (and (-> c detail) (= k 2))
+                 (format 0 "SMOKE ship red-hellcat state ~A foe ~A dist ~M up ~M~%"
+                         st ft d
+                         (if foe (- (-> (the-as process-drawable p) root trans y) (-> foe root trans y)) 0.0))
+                 )
+               )
+             )
+           )
+          )
+        )
+      )
+    *null-kernel-context*
+    )
+  (none)
+  )
+
+(defun smoke-ship-report ()
+  "Print the totals of *smoke-ships*, one SMOKE ships line per kind."
+  (let ((c *smoke-ships*))
+    (dotimes (k 4)
+      (format 0 "SMOKE ships ~S n ~D chase ~D near ~D "
+              (case k ((0) "red-bike") ((1) "blue-bike") ((2) "red-hellcat") (else "blue-hellcat"))
+              (-> c n k) (-> c chase k) (-> c near k))
+      (format 0 "shoot ~D shots ~D jak ~D~%" (-> c shoot k) (-> c shots k) (-> c jak k))
+      )
+    )
+  (none)
+  )
+
+(defun smoke-ship-reset ()
+  "Zero *smoke-ships*."
+  (let ((c *smoke-ships*))
+    (dotimes (k 4)
+      (set! (-> c n k) 0)
+      (set! (-> c chase k) 0)
+      (set! (-> c near k) 0)
+      (set! (-> c shoot k) 0)
+      (set! (-> c shots k) 0)
+      (set! (-> c jak k) 0)
+      )
+    )
+  (none)
+  )
+
+;; smoke-rider's search state and scenario 23's results
+(deftype smoke-rider-state (structure)
+  ((best      process-drawable)
+   (best-d    float)
+   (want-blue symbol)
+   (pos       vector  :inline)
+   (fallen    int32)
+   (fallen-blue int32)
+   (near      int32)
+   )
+  )
+
+(define *smoke-rider* (new 'static 'smoke-rider-state))
+
+(defun smoke-rider ((blue? symbol))
+  "The pilot shown (not hidden) of a guard vehicle nearest Jak, wearing the blue mesh when blue? is
+#t, the red one otherwise; #f when none."
+  (set! (-> *smoke-rider* best) #f)
+  (set! (-> *smoke-rider* best-d) (meters 100000))
+  (set! (-> *smoke-rider* want-blue) blue?)
+  (iterate-process-tree
+    *active-pool*
+    (lambda ((p process))
+      (let ((sym (-> p type symbol)))
+        (when (or (= sym 'crimson-guard-rider) (= sym 'crimson-blue-guard-rider))
+          (let ((d (-> (the-as process-drawable p) draw)))
+            (when (and (nonzero? d) d (not (logtest? (-> d status) (draw-control-status no-draw)))
+                       (= (not (-> *smoke-rider* want-blue)) (not (string-prefix= "crimson-blue-guard" (-> d jgeo name))))
+                       *target*
+                       )
+              (let ((dist (vector-vector-distance (-> (the-as process-drawable p) root trans) (target-pos 0))))
+                (when (< dist (-> *smoke-rider* best-d))
+                  (set! (-> *smoke-rider* best-d) dist)
+                  (set! (-> *smoke-rider* best) (the-as process-drawable p))
+                  )
+                )
+              )
+            )
+          )
+        )
+      )
+    *null-kernel-context*
+    )
+  (-> *smoke-rider* best)
+  )
+
+(defun smoke-fallen-guards ()
+  "Count the live guards on foot within 60 m (on the ground plane) of *smoke-rider*'s pos in a state
+of a guard thrown off a vehicle or getting up (fallen: knocked-off-vehicle, knocked,
+knocked-recover, get-up-front, get-up-back) and the blue ones among those (fallen-blue: a
+crimson-blue-guard or the Blue guards mode's type); near is the
+nearest one's distance in meters. A thrown pilot flies off with his vehicle's speed: it lands well
+away from where he sat."
+  (set! (-> *smoke-rider* fallen) 0)
+  (set! (-> *smoke-rider* fallen-blue) 0)
+  (set! (-> *smoke-rider* near) 1000)
+  (iterate-process-tree
+    *active-pool*
+    (lambda ((p process))
+      (let ((sym (-> p type symbol)))
+        (when (and (or (= sym 'crimson-guard) (= sym 'crimson-blue-guard) (= sym *smoke-reskin-type*))
+                   (not (focus-test? (the-as process-focusable p) inactive))
+                   )
+          (let ((st (if (-> p next-state) (-> p next-state name)))
+                (d (vector-vector-xz-distance (-> (the-as process-drawable p) root trans) (-> *smoke-rider* pos)))
+                )
+            (when (and (< d (meters 60))
+                       (or (= st 'knocked-off-vehicle) (= st 'knocked) (= st 'knocked-recover)
+                           (= st 'get-up-front) (= st 'get-up-back)
+                           )
+                       )
+              (+! (-> *smoke-rider* fallen) 1)
+              (set! (-> *smoke-rider* near) (min (-> *smoke-rider* near) (the int (/ d (meters 1)))))
+              (if (or (= sym 'crimson-blue-guard) (= sym *smoke-reskin-type*))
+                  (+! (-> *smoke-rider* fallen-blue) 1)
+                  )
+              )
+            )
+          )
+        )
+      )
+    *null-kernel-context*
+    )
+  (none)
+  )
+
+;; scenario 25's counts, kept out of the lambdas (a lambda captures no local variable)
+(deftype smoke-jak-war-counts (structure)
+  ((red-on-jak        int32)
+   (red-firing        int32)
+   (red-on-blue       int32)
+   (blue-on-jak       int32)
+   (ships-red-on-jak  int32)
+   (ships-blue-on-jak int32)
+   (hits              int32)
+   (best              process-drawable)
+   (best-d            float)
+   )
+  )
+
+(define *smoke-jak-war* (new 'static 'smoke-jak-war-counts))
+
+(defun smoke-jak-war-sample ()
+  "Add one sample to *smoke-jak-war*: the live red guards on foot hostile or shooting with Jak as
+their focus (red-on-jak; those in state gun-shoot: red-firing), the red guards whose focus is a blue
+guard (red-on-blue), the blue guards whose focus is Jak in those states (blue-on-jak), and the guard
+vehicles whose pursuit target is Jak, by color (ships-red-on-jak, ships-blue-on-jak)."
+  (iterate-process-tree
+    *active-pool*
+    (lambda ((p process))
+      (let ((c *smoke-jak-war*)
+            (sym (-> p type symbol))
+            )
+        (cond
+          ((or (= sym 'crimson-guard) (= sym 'crimson-blue-guard))
+           (when (not (focus-test? (the-as process-focusable p) dead inactive))
+             (let ((foe (handle->process (-> (the-as enemy p) focus handle)))
+                   (st (if (-> p next-state) (-> p next-state name)))
+                   )
+               (cond
+                 ((not (or (= st 'hostile) (= st 'gun-shoot))))
+                 ((= sym 'crimson-blue-guard)
+                  (if (= foe *target*) (+! (-> c blue-on-jak) 1))
+                  )
+                 ((= foe *target*)
+                  (+! (-> c red-on-jak) 1)
+                  (if (= st 'gun-shoot) (+! (-> c red-firing) 1))
+                  )
+                 ((and foe (= (-> foe type symbol) 'crimson-blue-guard))
+                  (+! (-> c red-on-blue) 1)
+                  )
+                 )
+               )
+             )
+           )
+          ((or (= sym 'hellcat) (= sym 'guard-bike))
+           (when (and (not (focus-test? (the-as process-focusable p) dead inactive))
+                      (= (mod-city-vehicle-foe p) *target*)
+                      )
+             (if (mod-city-vehicle-blue? p)
+                 (+! (-> c ships-blue-on-jak) 1)
+                 (+! (-> c ships-red-on-jak) 1)
+                 )
+             )
+           )
+          )
+        )
+      )
+    *null-kernel-context*
+    )
+  (none)
+  )
+
+(defun smoke-idle-red-guard ()
+  "The live red guard on foot in state active (no foe) nearest Jak within 250 m, on his street, or
+#f."
+  (set! (-> *smoke-jak-war* best) #f)
+  (set! (-> *smoke-jak-war* best-d) (meters 250))
+  (iterate-process-tree
+    *active-pool*
+    (lambda ((p process))
+      (when (and (= (-> p type symbol) 'crimson-guard)
+                 (not (focus-test? (the-as process-focusable p) dead inactive))
+                 (-> p next-state)
+                 (= (-> p next-state name) 'active)
+                 )
+        (let ((d (vector-vector-distance (-> (the-as process-drawable p) root trans) (target-pos 0))))
+          (when (and (< d (-> *smoke-jak-war* best-d))
+                     (< (fabs (- (-> (the-as process-drawable p) root trans y) (-> (target-pos 0) y))) (meters 3))
+                     )
+            (set! (-> *smoke-jak-war* best-d) d)
+            (set! (-> *smoke-jak-war* best) (the-as process-drawable p))
+            )
+          )
+        )
+      )
+    *null-kernel-context*
+    )
+  (-> *smoke-jak-war* best)
+  )
+
+(defun smoke-jak-hit? ()
+  "Was Jak hurt since the last call? Restores his health either way (smoke-keep-jak-alive)."
+  (let ((hurt? (and *target* (< (-> *target* fact health) (-> *target* fact health-max)))))
+    (smoke-keep-jak-alive)
+    hurt?
+    )
+  )
+
+(defun smoke-print-levels ()
+  "Print Jak's zone and the city level that owns his position (city-level-name-at-pos), then one
+SMOKE level line per loaded level: its name, status and whether it has a city grid."
+  (format 0 "SMOKE where zone ~A level-at-jak ~A vis-nick ~A~%"
+          (city-get-current-zone) (city-level-name-at-pos (target-pos 0)) (-> *load-state* vis-nick))
+  (dotimes (i (-> *level* length))
+    (let ((lev (-> *level* level i)))
+      (when (!= (-> lev status) 'inactive)
+        (format 0 "SMOKE level ~A ~A grid ~A~%" (-> lev name) (-> lev status)
+                (and (-> lev bsp) (nonzero? (-> lev bsp city-level-info))))
+        )
+      )
     )
   (none)
   )
@@ -1851,6 +2185,292 @@ same-side: a vehicle on a guard of its own color. Prints one SMOKE foes line; th
        (smoke-check "town alert: red ships hunt Jak (stock)" (> red-jak 0))
        )
      (smoke-mode #f)
+     )
+    ((22)
+     ;; W3: the ships' fire by type and color. Rebellion's war zone for two minutes, twice a second:
+     ;; per kind (red and blue bikes, red and blue Hellcats) the vehicles out, those pursuing a guard
+     ;; on foot, within 45 m of it, standing to shoot, and the bolts they fired in flight.
+     (smoke-mode 'insurrection)
+     (smoke-wait 30)
+     (smoke-ship-reset)
+     (let ((i 0)
+           (t0 (current-time))
+           )
+       (until (time-elapsed? t0 (seconds 120))
+         (set! (-> *smoke-ships* detail) (zero? (mod i 10)))
+         (smoke-ship-census)
+         (+! i 1)
+         (smoke-wait 0.5)
+         )
+       )
+     (smoke-ship-report)
+     (let ((c *smoke-ships*))
+       (smoke-check "war zone: red Hellcats out" (> (-> c n 2) 0))
+       (smoke-check "war zone: red Hellcats fire at blue guards" (> (-> c shots 2) 0))
+       (smoke-check "war zone: blue Hellcats fire at red guards" (> (-> c shots 3) 0))
+       (smoke-check "war zone: red bikes fire" (> (-> c shots 0) 0))
+       (smoke-check "war zone: blue bikes fire" (> (-> c shots 1) 0))
+       )
+     (smoke-mode #f)
+     )
+    ((23)
+     ;; V3: the pilot of a stolen guard vehicle falls out. All off (stock: a red pilot), Rebellion's
+     ;; war zone (a red pilot, then a blue one), Peaceful city and Blue guards (a blue pilot): the
+     ;; nearest shown pilot gets 'knocked-off as when Jak takes his vehicle (target-pilot.gc); within
+     ;; 3 s a guard of his color must lie or get up within 60 m.
+     (dotimes (pass 4)
+       (smoke-mode (case pass ((0) #f) ((1) 'insurrection) ((2) 'peaceful) (else 'blue)))
+       (smoke-wait 25)
+       (dotimes (b 2)
+         (when (case pass ((0) (zero? b)) ((1) #t) (else (= b 1)))
+           (let ((t0 (current-time)))
+             (until (or (smoke-rider (= b 1)) (time-elapsed? t0 (seconds 40)))
+               (smoke-wait 1)
+               )
+             )
+           (let ((r (smoke-rider (= b 1))))
+             (format 0 "SMOKE v3 pass ~D ~S pilot ~A at ~M~%" pass (if (= b 1) "blue" "red") (if r #t #f) (-> *smoke-rider* best-d))
+             (when r
+               (set! (-> *smoke-rider* pos quad) (-> r root trans quad))
+               ;; the guards already down there (the war's grenades knock some), then the knock
+               (smoke-fallen-guards)
+               (send-event r 'knocked-off)
+               ;; the most fallen guards seen at once within 3 s beyond those, and blue ones
+               (let ((base (-> *smoke-rider* fallen))
+                     (base-blue (-> *smoke-rider* fallen-blue))
+                     (most 0)
+                     (blue 0)
+                     (near 1000)
+                     (t0 (current-time))
+                     )
+                 (until (time-elapsed? t0 (seconds 3))
+                   (smoke-fallen-guards)
+                   (set! most (max most (-> *smoke-rider* fallen)))
+                   (set! blue (max blue (-> *smoke-rider* fallen-blue)))
+                   (set! near (min near (-> *smoke-rider* near)))
+                   (smoke-rec-frame)
+                   (smoke-keep-jak-alive)
+                   (suspend)
+                   )
+                 (set! (-> *smoke-rider* fallen) (- most base))
+                 (set! (-> *smoke-rider* fallen-blue) (- blue base-blue))
+                 (format 0 "SMOKE fallen before ~D (blue ~D) most ~D (blue ~D) nearest ~D m~%" base base-blue most blue near)
+                 )
+               (smoke-check (cond
+                              ((zero? pass) "all off: the red pilot falls out (stock)")
+                              ((= pass 2) "Peaceful city: the blue pilot falls out")
+                              ((= pass 3) "Blue guards: the blue pilot falls out")
+                              ((zero? b) "war zone: the red pilot falls out")
+                              (else "war zone: the blue pilot falls out")
+                              )
+                            (> (-> *smoke-rider* fallen) 0)
+                            )
+               (when (> pass 0)
+                 (smoke-check (cond
+                                ((= pass 2) "Peaceful city: the fallen blue pilot is blue")
+                                ((= pass 3) "Blue guards: the fallen blue pilot is blue")
+                                ((zero? b) "war zone: the fallen red pilot is red")
+                                (else "war zone: the fallen blue pilot is blue")
+                                )
+                              (if (zero? b)
+                                  (< (-> *smoke-rider* fallen-blue) (-> *smoke-rider* fallen))
+                                  (> (-> *smoke-rider* fallen-blue) 0)
+                                  )
+                              )
+                 )
+               )
+             )
+           )
+         )
+       )
+     (smoke-mode #f)
+     )
+    ((24)
+     ;; W5: the war in each district. Rebellion on, then for each district its war zone alone, Jak
+     ;; at one of its continue points: after 30 s, Jak's zone, the level that owns his position, the
+     ;; loaded levels and the guards of each side.
+     (smoke-mode 'insurrection)
+     (dotimes (i 9)
+       (let ((dist (case i ((0) 'water-slums) ((1) 'industrial) ((2) 'port) ((3) 'bazaars) ((4) 'gardens)
+                     ((5) 'main-town) ((6) 'stadium) ((7) 'palace) (else 'palace)))
+             (cont (case i ((0) "ctyslumc-start") ((1) "ctyinda-start") ((2) "ctyport-start") ((3) "ctymarka-brutter")
+                     ((4) "ctyfarma-start") ((5) "ctygena-start") ((6) "stadium-start") ((7) "ctypal-tomb")
+                     (else "ctypal-burning-bush")))
+             )
+         (set! *mod-city-conflict-mask* (city-district->mask dist))
+         (start 'play (get-continue-by-name *game-info* cont))
+         (smoke-wait 30)
+         (format 0 "SMOKE w5 district ~A at ~S~%" dist cont)
+         (smoke-print-levels)
+         (smoke-census)
+         (smoke-check (string-format "~A: blue guards in its war" dist) (> (-> *smoke-census* blue) 0))
+         (smoke-check (string-format "~A: red guards in its war" dist) (> (-> *smoke-census* red) 0))
+         )
+       )
+     (set! *mod-city-conflict-mask* (city-district->mask 'industrial))
+     (smoke-mode #f)
+     )
+    ((27)
+     ;; W6: a war zone switched on where Jak stands, as from the War zones menu. Rebellion on with
+     ;; the Industrial section at war, Jak at a district not at war (the palace, then the gardens):
+     ;; 30 s of red guards, then the district toggled on (the menu's own function): 30 s later both
+     ;; sides walk there.
+     (smoke-mode 'insurrection)
+     (dotimes (i 2)
+       (let ((dist (if (zero? i) 'palace 'gardens))
+             (cont (if (zero? i) "ctypal-burning-bush" "ctyfarma-start"))
+             )
+         (set! *mod-city-conflict-mask* (city-district->mask 'industrial))
+         (start 'play (get-continue-by-name *game-info* cont))
+         (smoke-wait 30)
+         (format 0 "SMOKE w6 ~A before, at ~S~%" dist cont)
+         (smoke-print-levels)
+         (smoke-census)
+         (mod-crimson-blueguard-insurrection-toggle-district dist)
+         (smoke-wait 30)
+         (format 0 "SMOKE w6 ~A switched on~%" dist)
+         (smoke-print-levels)
+         (smoke-census)
+         (smoke-check (string-format "~A switched on in place: blue guards" dist) (> (-> *smoke-census* blue) 0))
+         (smoke-check (string-format "~A switched on in place: red guards" dist) (> (-> *smoke-census* red) 0))
+         )
+       )
+     (set! *mod-city-conflict-mask* (city-district->mask 'industrial))
+     (smoke-mode #f)
+     )
+    ((25)
+     ;; W4: the red guards against Jak. Rebellion's war zone for a minute, twice a second: the red
+     ;; guards on foot hostile to Jak or shooting at him, those hostile to a blue guard, the blue
+     ;; guards hostile to Jak, the ships on Jak by color, and the frames Jak was hurt. Then the
+     ;; nearest red guard with no foe, Jak 7 m from it: within 10 s it takes him and shoots.
+     (smoke-mode 'insurrection)
+     (smoke-wait 30)
+     (let ((c *smoke-jak-war*)
+           (t0 (current-time))
+           (last 0)
+           )
+       (set! (-> c red-on-jak) 0)
+       (set! (-> c red-firing) 0)
+       (set! (-> c red-on-blue) 0)
+       (set! (-> c blue-on-jak) 0)
+       (set! (-> c ships-red-on-jak) 0)
+       (set! (-> c ships-blue-on-jak) 0)
+       (set! (-> c hits) 0)
+       (until (time-elapsed? t0 (seconds 60))
+         (if (smoke-jak-hit?) (+! (-> c hits) 1))
+         (when (time-elapsed? last (seconds 0.5))
+           (set! last (current-time))
+           (smoke-jak-war-sample)
+           )
+         (smoke-rec-frame)
+         (suspend)
+         )
+       (format 0 "SMOKE w4 red-on-jak ~D red-firing ~D red-on-blue ~D blue-on-jak ~D~%"
+               (-> c red-on-jak) (-> c red-firing) (-> c red-on-blue) (-> c blue-on-jak))
+       (format 0 "SMOKE w4 ships red-on-jak ~D blue-on-jak ~D jak-hurt-frames ~D~%"
+               (-> c ships-red-on-jak) (-> c ships-blue-on-jak) (-> c hits))
+       (smoke-check "war zone: red guards take Jak" (> (-> c red-on-jak) 0))
+       (smoke-check "war zone: red guards still fight blue guards" (> (-> c red-on-blue) 0))
+       (smoke-check "war zone: no blue guard takes Jak" (zero? (-> c blue-on-jak)))
+       (smoke-check "war zone: no blue ship takes Jak" (zero? (-> c ships-blue-on-jak)))
+       )
+     ;; one red guard with no foe, Jak 7 m from it
+     (let ((t0 (current-time)))
+       (until (or (smoke-idle-red-guard) (time-elapsed? t0 (seconds 30)))
+         (smoke-wait 1)
+         )
+       )
+     (let ((g (smoke-idle-red-guard)))
+       (smoke-check "a red guard with no foe is near Jak" (the-as symbol g))
+       (when g
+         (set! (-> *smoke-pair* red) (process->handle g))
+         (smoke-jak-near g)
+         (let ((blue (find-nearest-enemy-guard (the-as process-focusable g) #t (meters 150))))
+           (format 0 "SMOKE w4 nearest blue guard to it ~M~%"
+                   (if blue (vector-vector-distance (-> blue root trans) (-> g root trans)) (meters 150)))
+           )
+         (let ((took #f)
+               (fired #f)
+               (shot #f)
+               (hurt 0)
+               (t0 (current-time))
+               )
+           (until (time-elapsed? t0 (seconds 10))
+             (let ((g (the-as process-drawable (handle->process (-> *smoke-pair* red)))))
+               (when (and g (= (handle->process (-> (the-as enemy g) focus handle)) *target*))
+                 (set! took #t)
+                 (when (and (-> g next-state) (= (-> g next-state name) 'gun-shoot))
+                   (set! fired #t)
+                   (when (not shot)
+                     (set! shot #t)
+                     (smoke-shot "w4-red-guard-shoots-jak")
+                     )
+                   )
+                 )
+               )
+             (if (smoke-jak-hit?) (+! hurt 1))
+             (smoke-rec-frame)
+             (suspend)
+             )
+           (format 0 "SMOKE w4 lone red guard took ~A fired ~A jak-hurt-frames ~D~%" took fired hurt)
+           (smoke-check "war zone: a red guard near Jak takes him" took)
+           (smoke-check "war zone: a red guard near Jak shoots at him" fired)
+           )
+         )
+       )
+     (set! (-> *smoke-pair* red) (the-as handle #f))
+     (smoke-mode #f)
+     )
+    ((26)
+     ;; H3: the blue guard vehicles' intact look, up close. All modes off; for the Hellcat, then the
+     ;; guard bike: a stock red one and a blue one (built as the modes build it) parked side by side
+     ;; 12 m in front of the camera, then each alone 10 m away, its nose turned toward the camera.
+     ;; Prints what each draws (lod 0's effects and triangles): the blue one keeps the intact parts
+     ;; only. Pictures with the HUD and Jak hidden.
+     (smoke-mode #f)
+     (smoke-wait 5)
+     (set! *smoke-hide-jak* #t)
+     (dotimes (n 2)
+       (set! *smoke-park-type* (if (zero? n) 'hellcat 'guard-bike))
+       (smoke-pair-frame (meters 12) (degrees 35))
+       (set! (-> *smoke-pair* red) (process->handle (smoke-park-hellcat #f (if (zero? n) (meters -4.5) (meters -2.5)))))
+       (set! (-> *smoke-pair* blue) (process->handle (smoke-park-hellcat #t (if (zero? n) (meters 4.5) (meters 2.5)))))
+       (smoke-wait 3)
+       (let ((red (the-as process-drawable (handle->process (-> *smoke-pair* red))))
+             (blue (the-as process-drawable (handle->process (-> *smoke-pair* blue))))
+             )
+         (smoke-check (if (zero? n) "a red and a blue Hellcat are parked" "a red and a blue guard bike are parked")
+                      (the-as symbol (and red blue (not (mod-city-vehicle-blue? red)) (mod-city-vehicle-blue? blue)))
+                      )
+         (when (and red blue)
+           (smoke-print-draw "red" (-> red draw))
+           (smoke-print-draw "blue" (-> blue draw))
+           (let ((rg (-> red draw lod-set lod 0 geo))
+                 (bg (-> blue draw lod-set lod 0 geo))
+                 )
+             (smoke-check (if (zero? n)
+                              "the blue Hellcat draws fewer triangles than the red one's every damage state"
+                              "the blue bike draws fewer triangles than the red one's every damage state"
+                              )
+                          (the-as symbol (and rg bg (< (-> bg header tri-count) (-> rg header tri-count))))
+                          )
+             )
+           )
+         )
+       (smoke-shot-no-hud (if (zero? n) "h3-hellcat-pair" "h3-bike-pair"))
+       (dotimes (i 2)
+         (smoke-unpark-pair)
+         (smoke-pair-frame (meters 10) (degrees 35))
+         (set! (-> *smoke-pair* red) (process->handle (smoke-park-hellcat (= i 1) 0.0)))
+         (smoke-wait 1)
+         (smoke-shot-no-hud (case (+ (* n 2) i)
+                              ((0) "h3-red-hellcat") ((1) "h3-blue-hellcat") ((2) "h3-red-bike") (else "h3-blue-bike")))
+         )
+       (smoke-unpark-pair)
+       )
+     (set! *smoke-park-type* 'hellcat)
+     (set! *smoke-hide-jak* #f)
+     (send-event *target* 'draw #t)
      )
     )
   (format 0 "SMOKE DONE~%")

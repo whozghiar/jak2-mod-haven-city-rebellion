@@ -105,6 +105,11 @@
 (define *mod-city-blue-guards?* #f)
 ;; City Insurrection (mod-city-insurrection.gc).
 (define *mod-city-insurrection?* #f)
+;; The side of the pilot thrown off a stolen guard vehicle ('red or 'blue), set by the pilot's
+;; 'knocked-off handler (vehicle-rider.gc, crimson-blue-guard.gc) for the 'activate-object it sends,
+;; #f the rest of the time: City Insurrection's guard pick (mod-ins-guard-activate) takes the guard
+;; who falls out of the pool in that color, not by the district's balance.
+(define *mod-city-knocked-off-faction* (the-as symbol #f))
 ;; City Insurrection war-zone district configuration (see mod-city-insurrection.gc).
 (define-extern *mod-city-conflict-district* symbol)
 (define-extern *mod-city-conflict-mask* int)

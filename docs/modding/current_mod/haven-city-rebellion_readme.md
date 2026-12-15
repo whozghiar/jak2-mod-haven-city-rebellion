@@ -578,7 +578,13 @@ When toggled on in the Mods menu:
   war zone every guard scans for the nearest **opposing-faction** guard within **~150 m** (the faction is derived
   from `this`, so one helper covers both red and blue). On acquisition it targets the foe directly
   and goes hostile — laser bursts, parabolic grenades — and **never touches Jak's
-  wanted level**. The hook runs from both `active` and `search`, so a guard that loses a foe
+  wanted level**. A red guard takes Jak instead when he is nearer than any blue guard, within
+  60 m (`*mod-city-war-jak-range*`) and in its line of sight (`mod-city-war-jak-foe`:
+  `traffic-los-clear?` from 2 m above the guard); the stock hostile state then shoots him as soon
+  as `traffic-engine-method-49` sees him, with the alert still at 0. A blue guard never does.
+  Smoke test W4: in 60 s of war, red guards on Jak in 66 samples and firing in 51, on blue
+  guards in 777, blue guards on Jak 0; a red guard 7 m from Jak, the nearest blue guard 54 m
+  away, took him and hit him. The hook runs from both `active` and `search`, so a guard that loses a foe
   re-acquires the next nearest one or drops back to patrol instead of idling.
   `find-nearest-enemy-guard` scans **both** of the traffic engine's trackers — the decomp aliases
   `citizen-tracker-array` / `vehicle-tracker-array` onto the two `tracker-array` slots *backwards*
@@ -602,7 +608,14 @@ When toggled on in the Mods menu:
   takes the nearest guard of the other side within 100 m (`*mod-city-war-vehicle-range*`) as its
   pursuit target and raises its alert flag, so the stock pursuit runs: in range (45 m) it stops
   and fires guard bolts. A red vehicle takes a blue guard, a blue one a red or yellow guard
-  (`find-nearest-enemy-guard`: any `crimson-guard` that is not a `crimson-blue-guard`). With its foe down and none in range it gets `'end-pursuit`. A citizen
+  (`find-nearest-enemy-guard`: any `crimson-guard` that is not a `crimson-blue-guard`), and a red
+  one takes Jak instead under the same rule as a red guard (`mod-city-war-jak-foe`); in W4's
+  60 s of war no red ship did (`red-on-jak 0`): open point. A vehicle
+  idling in `active` with a live guard as its foe starts its pursuit at the scan
+  (`vehicle-method-108`): the stock `active` state begins one only on a frame its sight check
+  runs (1 in 16) and clears the alert flag the next frame when Jak is over 100 m away, so most
+  red Hellcats, far from Jak, kept a foe in range without ever going after it (smoke test W3:
+  19 of 29 red Hellcat samples idle with a foe, before the fix). With its foe down and none in range it gets `'end-pursuit`. A citizen
   within 40 m of a guard (`*mod-city-war-panic-range*`) gets `'panic` with a sphere at that guard
   and runs away. A vehicle's side is its art group (`mod-city-faction-blue?`). Up to
   `*mod-city-war-vehicle-count*` (5) of each type fly at once: the war zone sets the guard bike's and
@@ -610,6 +623,23 @@ When toggled on in the Mods menu:
   `*alert-level-settings*` caps both at 1 and `update-alert-state` rewrites them every frame before
   `*mod-city-traffic-update-hook*` runs. Smoke test W1: 5 blue and 5 red vehicles out, up to 4 of
   them shooting a guard of the other side on foot at once.
+- **A stolen vehicle's pilot falls out in his color** (`*mod-city-knocked-off-faction*`,
+  `traffic-h.gc`): Jak taking a guard vehicle sends its pilot `'knocked-off`
+  (`target-pilot.gc`), whose handler (`vehicle-rider.gc` for a red pilot, `crimson-blue-guard.gc`
+  for a blue one) sends `'activate-object` for a guard on foot (behavior 11:
+  `knocked-off-vehicle`, then `throw-off-vehicle`). The handler sets the global to `'red` or
+  `'blue` around that call, and `mod-ins-guard-activate` then takes an inactive guard of that
+  color instead of the war's balance pick, which turned a blue pilot red in the war zone (smoke
+  test V3). With no inactive guard of the pool left, nothing falls out, as in the stock game.
+- **The war fills at once** (`mod-city-war-repopulate`): `mod-city-flush-conflict-traffic`
+  parks every guard as Jak enters a war zone or a district is switched into the war, and the
+  traffic engine fills a cell only as it comes into view (`handle-new-vis-cell`) or from the
+  edge of the area in view, one object a frame. A district seen whole from where Jak stands, the
+  palace above all, stayed nearly empty: 1 blue and 1 red guard out of 80 after 30 s (smoke test
+  W6). The flush now asks the next update to run `handle-new-vis-cell` on every cell already in
+  view, its previous flags cleared for the call and put back: 7 blue and 1 red guard around Jak
+  8 s after the palace was switched on in place. The Gardens get 1 blue guard and no red one,
+  the stock Gardens holding almost no guard.
 - **Blue ships spare Jak** (`mod-city-war-vehicle-spares?`, called from `vehicle-guard.gc`): a
   guard vehicle takes Jak as its foe from two places, `vehicle-method-134` (Jak hits or rams it)
   and its `'alert-begin` event (the city alert at 2 or more, sent by `send-alert-events`). Under
@@ -725,10 +755,14 @@ is the way to actually use it, if the budget above ever allows a third pool.
 The guard bike and the Hellcat have blue copies, made from the player's disc like the blue guard:
 `models.jsonc` rips `LWIDEA.DGO` and recolors the red of `hellcat-lod0.glb` (10 textures: the
 hull, wings, jets, stripes, dashboard, gauge and windshield frame) and `crimson-bike-lod0.glb`
-(3 textures) to blue (hues -25 to 25 rotated 216 degrees, brightness 0.88). Nothing else changes:
-the blue Hellcat's mesh has the stock one's 89 primitives and 4014 triangles, its 6 joints the
-stock bind poses, and none of its images keeps a red pixel (hue within 25 degrees of red,
-saturation 0.35 or more). `game.gp` builds
+(3 textures) to blue (hues -25 to 25 rotated 216 degrees, brightness 0.88), and keeps their intact
+primitives only (`"prims"`): the Hellcat's 46-88 of 89, the bike's 11-21 of 22. A rip holds every
+damage state of each section (intact, dented, broken) on top of each other; the stock art shows
+one by its segment table (`setup-masks`, `damage-seg-array` in `car.gc` and `bike.gc`), and a
+build-actor model has none, so the blue vehicles drew all three at once and looked like layered
+textures. The blue Hellcat keeps the stock bind poses of its 6 joints, and none of its images
+keeps a red pixel (hue within 25 degrees of red, saturation 0.35 or more). A damaged blue vehicle
+keeps its intact look: it neither dents nor breaks. `game.gp` builds
 them with `build-actor` (`hellcat-blue-ag.go`, `crimson-bike-blue-ag.go`), stored next to the stock
 art in `lwidea`, `lwideb` and `lwidec`. The repository holds no vehicle file.
 
@@ -759,9 +793,13 @@ with the modes off. Smoke test H1: the blue Hellcat's mesh prim has its mesh, an
 against vehicle meshes hits it, as it hits a red one. Smoke test H2: a stock and a blue Hellcat
 parked side by side (`vehicle-spawn`, behavior 0, the Blue guards flag set for the blue one's
 build alone) have equal joints, shadow and bounds, and the same outline in pictures taken from the
-same place.
+same place. Smoke test H3: the same for the Hellcat and the guard bike up close, after the
+`"prims"` cut: one clean hull each, the red one's shape (the blue Hellcat's mesh 43 primitives
+and 2172 triangles, the bike's 11 and 878).
 
-![A stock red Hellcat and a blue one, parked side by side](../../img/mod/hellcats-red-blue.jpg)
+![A stock red Hellcat and a blue one, each seen up close from the same place](../../img/mod/hellcats-red-blue.jpg)
+
+![A stock red guard bike and a blue one, each seen up close from the same place](../../img/mod/bikes-red-blue.jpg)
 
 ---
 *(AI-assisted)*

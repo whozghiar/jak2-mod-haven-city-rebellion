@@ -17,9 +17,9 @@ A blue guard faction in Jak 2's Haven City, in three modes that were mods of the
 - **Repository:** [`whozghiar/jak2-mod-haven-city-rebellion`](https://github.com/whozghiar/jak2-mod-haven-city-rebellion), created from the modding base [`whozghiar/jak-project`](https://github.com/whozghiar/jak-project)
 
 ## Key Features
-- **Blue guards:** every guard in the city is blue, guard bikes, Hellcats and their pilots included, and acts as the red guards do. The blue guard bikes and Hellcats are Jak 2's own, every red part repainted blue, and Jak's blows and Dark Jak's bomb hit them as they hit the red ones.
+- **Blue guards:** every guard in the city is blue, guard bikes, Hellcats and their pilots included, and acts as the red guards do. The blue guard bikes and Hellcats are Jak 2's own, every red part repainted blue, and Jak's blows and Dark Jak's bomb hit them as they hit the red ones. A blue bike or Hellcat keeps its intact look when it takes damage: it does not dent or break apart as a red one does.
 - **Peaceful city:** only blue guards patrol, in squads, and no alert rises against you: a squad you attack fights back alone. The guard bikes and Hellcats are blue.
-- **Rebellion:** the Baron's red guards and the blue rebels, half and half, wage war in the districts you pick, on foot and in guard bikes and Hellcats of both colors (up to 5 of each), while a few citizens run for cover. The ships of each side shoot the other side's guards on foot: the red ships hunt the blue guards, the blue ships the red and yellow guards, and a blue ship never turns on you, even when you hit it or the red districts raise an alert. The city's red anti-air turrets fire on the blue ships. The war has its own music, which you pick; the city's music comes back when you leave Rebellion.
+- **Rebellion:** the Baron's red guards and the blue rebels, half and half, wage war in the districts you pick, on foot and in guard bikes and Hellcats of both colors (up to 5 of each), while a few citizens run for cover. The ships of each side shoot the other side's guards on foot: the red ships hunt the blue guards, the blue ships the red and yellow guards, and a blue ship never turns on you, even when you hit it or the red districts raise an alert. You fight on the blue side: a red guard attacks you when you are closer to it than any blue guard, within 60 m and in its sight, while the blue guards and ships never do. Take a guard bike or Hellcat and its pilot falls out next to it, in his own color. A district switched into the war fills with guards of both sides at once, wherever you stand. The city's red anti-air turrets fire on the blue ships. The war has its own music, which you pick; the city's music comes back when you leave Rebellion.
 - **Blue guards' voices:** with Jak 3 installed in the OpenGOAL Launcher, the blue guards speak with the Freedom League's voices in your game's language, copied from your own Jak 3.
 
 | Blue guards | Peaceful city |
@@ -28,7 +28,9 @@ A blue guard faction in Jak 2's Haven City, in three modes that were mods of the
 
 ![A blue Hellcat and its blue pilot](docs/img/mod/blue-hellcat.jpg)
 
-![A stock red Hellcat and a blue one, parked side by side](docs/img/mod/hellcats-red-blue.jpg)
+![A stock red Hellcat and a blue one, each seen up close from the same place](docs/img/mod/hellcats-red-blue.jpg)
+
+![A stock red guard bike and a blue one, each seen up close from the same place](docs/img/mod/bikes-red-blue.jpg)
 
 ![The Industrial section at war](docs/img/mod/war-60-guards.jpg)
 

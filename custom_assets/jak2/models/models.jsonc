@@ -26,13 +26,21 @@
                   "textures": ["cguardgame-armshield", "cguardgame-metalered-01", "cguardgame-shouldershield",
                                "darkguard-armshield", "darkguard-headshield", "darkguard-shouldershield"]}
     },
-    // the blue guard vehicles: Jak 2's Hellcat and guard bike as ripped (joints, idle clip, every
-    // primitive), the red of their hull images turned to the blue guards' blue (the Hellcat's
-    // gauge and windshield frame included: every red part). Drawn when the
-    // mode makes a guard vehicle blue (crimson-blue-guard.gc, mod-city-vehicle-skeleton).
+    // the blue guard vehicles: Jak 2's Hellcat and guard bike as ripped (joints, idle clip), the red
+    // of their hull images turned to the blue guards' blue (the Hellcat's gauge and windshield
+    // frame included: every red part). Drawn when the mode makes a guard vehicle blue
+    // (crimson-blue-guard.gc, mod-city-vehicle-skeleton). Only the intact primitives: the rips
+    // hold every damage state of each section on top of each other, which the stock art hides by
+    // its segment masks and a build-actor model cannot (it has no segment table). The Hellcat's
+    // 0-45 are its four sections dented and broken (effects 0-7), 46-88 the intact sections and
+    // the body (effects 8-13); the bike's 0-10 its two sections dented and broken (effects 0-3),
+    // 11-21 the intact sections and the frame (effects 4-6). Read from the stock art's seg-table
+    // and the vehicles' damage-seg-array (car.gc, bike.gc).
     "hellcat-blue": {
       "level": "common",
       "mesh": "jak2/lwidea/hellcat-lod0.glb",
+      "prims": [46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67,
+                68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88],
       "recolor": {"hues": [-25, 25], "rotate": 216, "min_saturation": 0.2, "value": 0.88,
                   "textures": ["backThing01", "dash01", "gauge01", "hood01", "jetTop01", "kcfrontend01", "stripe03",
                                "windshield01", "wing01", "wing02"]}
@@ -40,6 +48,7 @@
     "crimson-bike-blue": {
       "level": "common",
       "mesh": "jak2/lwidea/crimson-bike-lod0.glb",
+      "prims": [11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21],
       "recolor": {"hues": [-25, 25], "rotate": 216, "min_saturation": 0.2, "value": 0.88,
                   "textures": ["kcbackjet01", "kcfrontend01", "kcfrontgard01"]}
     }

@@ -148,7 +148,11 @@
          )
        (set! (-> gp-0 position quad) (-> self root trans quad))
        (quaternion-copy! (-> gp-0 rotation) (-> self root quat))
+       ;; Rising Resistance: a red pilot falls out as a red guard (City Insurrection's guard pick
+       ;; reads it; #f again right after, nothing else reads it)
+       (set! *mod-city-knocked-off-faction* 'red)
        (send-event *traffic-manager* 'activate-object gp-0)
+       (set! *mod-city-knocked-off-faction* #f)
        )
      (logand! (-> self flags) -3)
      (vehicle-rider-method-35 self)

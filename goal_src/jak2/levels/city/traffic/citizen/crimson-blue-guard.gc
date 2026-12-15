@@ -194,8 +194,11 @@
        (set! (-> gp-0 position quad) (-> self root trans quad))
        (quaternion-copy! (-> gp-0 rotation) (-> self root quat))
        ;; Blue guard knocked off: do NOT send increase-alert-level, spawn blue guard on foot
-
-       (send-event *traffic-manager* 'activate-object gp-0))
+       ;; (*mod-city-knocked-off-faction*: City Insurrection's guard pick takes a blue one, not
+       ;; the district's balance)
+       (set! *mod-city-knocked-off-faction* 'blue)
+       (send-event *traffic-manager* 'activate-object gp-0)
+       (set! *mod-city-knocked-off-faction* #f))
      (logand! (-> self flags) -3)
      (vehicle-rider-method-35 self))
     (else (vehicle-rider-event-handler arg0 arg1 arg2 arg3))))

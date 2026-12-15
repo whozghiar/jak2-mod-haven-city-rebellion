@@ -483,9 +483,14 @@
 
 (defun mod-ins-guard-activate ((this traffic-tracker) (ttype traffic-type))
   "Picks the next inactive guard of type `ttype`, dynamically selecting faction
-   (blue rebel vs red/yellow loyalist) based on Jak's current zone and active street counts."
+   (blue rebel vs red/yellow loyalist) based on Jak's current zone and active street counts. A
+   pilot thrown off a stolen guard vehicle (*mod-city-knocked-off-faction* set) falls out in his
+   own color instead, wherever he is."
   (let ((zone (city-get-current-zone)))
-    (case zone
+    (case (if *mod-city-knocked-off-faction* 'knocked-off zone)
+      (('knocked-off)
+       (mod-city-get-from-inactive-by-faction this ttype (= *mod-city-knocked-off-faction* 'blue))
+       )
       (('conflict)
        ;; War zone: balance active combatants on the street at *mod-city-war-blue-percent* rebels
        (mod-city-get-from-inactive-by-faction
@@ -683,9 +688,40 @@
   (none)
   )
 
+;; set by mod-city-flush-conflict-traffic: the next update in the war zone runs
+;; mod-city-war-repopulate
+(define *mod-city-war-repopulate?* #f)
+
+(defun mod-city-war-repopulate ((engine traffic-engine))
+  "Send traffic to every city cell already in view, as the engine does for a cell that just came
+   into view (handle-new-vis-cell). Run once, the frame after a war-zone flush
+   (mod-city-flush-conflict-traffic), which parks every guard: the engine fills a cell only as it
+   comes into view, and from the edge of the area in view one object a frame, so a war zone
+   switched on where Jak stands, or one seen whole from where he enters it (the palace), stayed
+   nearly empty, a guard or two out of 80 after 30 s. Each cell's previous flags are cleared for
+   the call and put back. Returns nothing."
+  (dotimes (di 2)
+    (let ((ld (-> engine level-data-array di)))
+      (when (nonzero? (-> ld city-info))
+        (dotimes (i (the-as int (-> ld active-cell-count)))
+          (let* ((cell (-> ld active-cell-list i))
+                 (prev (-> cell prev-flags))
+                 )
+            (set! (-> cell prev-flags) (vis-cell-flag))
+            (handle-new-vis-cell engine cell)
+            (set! (-> cell prev-flags) prev)
+            )
+          )
+        )
+      )
+    )
+  (none)
+  )
+
 (defun mod-city-flush-conflict-traffic ()
   "Completely purge civilians and civilian vehicles when entering or resetting an armed conflict zone,
-   freeing memory and clearing the streets so only blue and red guards wage war."
+   freeing memory and clearing the streets so only blue and red guards wage war. Asks the next
+   update to send the guards back to the streets in view (*mod-city-war-repopulate?*)."
   (when *traffic-manager*
     (let ((engine (-> *traffic-manager* traffic-engine)))
       (when engine
@@ -764,6 +800,9 @@
         (set! (-> engine object-type-info-array 6 reserve-count) (the-as uint #x7d00))
         (set! (-> engine object-type-info-array 7 reserve-count) (the-as uint #x7d00))
         (set! (-> *traffic-manager* fast-spawn) #t)
+        ;; 6. Next frame, send the guards back to the streets already in view
+        ;;    (mod-city-war-repopulate)
+        (set! *mod-city-war-repopulate?* #t)
         )
       )
     )
@@ -842,6 +881,36 @@
 (define *mod-city-war-vehicle-range* 409600.0)
 ;; how close a guard makes a citizen flee (40 m)
 (define *mod-city-war-panic-range* 163840.0)
+;; how close Jak must be for a red guard on foot, or a red guard vehicle, at war to take him as its
+;; foe (60 m)
+(define *mod-city-war-jak-range* 245760.0)
+
+(defun mod-city-war-jak-foe ((p process-drawable) (foe process-drawable))
+  "Under City Insurrection the red side at war fights Jak too: returns *target* when red guard or red
+   guard vehicle p should take him instead of foe (its nearest blue guard, or #f), that is when Jak
+   is alive and playable, within *mod-city-war-jak-range* of p, nearer than foe, and in p's line of
+   sight (traffic-los-clear?, from 2 m above p). Returns #f otherwise, and always with the mode off.
+   The blue side never calls it: blue guards and vehicles spare Jak."
+  (let ((jak *target*))
+    (the-as process-focusable
+            (and *mod-city-insurrection?*
+                 jak
+                 (not (focus-test? jak dead ignore disable inactive grabbed))
+                 (let ((d (vector-vector-distance (-> p root trans) (-> jak root trans))))
+                   (and (< d *mod-city-war-jak-range*)
+                        (or (not foe) (< d (vector-vector-distance (-> p root trans) (-> foe root trans))))
+                        (let ((eye (new 'stack-no-clear 'vector)))
+                          (set! (-> eye quad) (-> p root trans quad))
+                          (+! (-> eye y) 8192.0)
+                          (traffic-los-clear? eye (get-trans jak 3))
+                          )
+                        )
+                   )
+                 jak
+                 )
+            )
+    )
+  )
 
 (defun mod-city-war-vehicle-spares? ((v process) (p process))
   "Must guard vehicle v leave p alone? Under City Insurrection a blue (Freedom Fighters) vehicle
@@ -867,8 +936,10 @@
   "In the war zone, twice a second: each guard vehicle with no live foe takes the nearest guard of
    the other side within *mod-city-war-vehicle-range* as its pursuit target (a blue vehicle a red
    guard, a red one a blue guard), which the stock pursuit then chases and shoots
-   (vehicle-guard-method-150: a target that is not Jak is always in sight); with none in range, a
-   vehicle whose foe went down ends its pursuit. A red vehicle that chases Jak, and a vehicle Jak
+   (vehicle-guard-method-150: a target that is not Jak is always in sight), and a red vehicle takes
+   Jak instead when he is nearer and in sight (mod-city-war-jak-foe); with none in range, a
+   vehicle whose foe went down ends its pursuit. A vehicle idling with a live guard as its foe starts
+   its pursuit (vehicle-method-108). A red vehicle that chases Jak, and a vehicle Jak
    drives, are left alone; a blue one chasing Jak drops him (mod-city-war-vehicle-spares?). Each
    citizen near a guard (*mod-city-war-panic-range*) panics and runs away from him (the civilian's
    'panic event). Returns nothing."
@@ -893,7 +964,15 @@
                               ;; a blue vehicle that took Jak before Rebellion lets him go
                               (and (= foe *target*) (mod-city-vehicle-blue? v))
                               )
-                      (let ((new-foe (find-nearest-enemy-guard v (not (mod-city-vehicle-blue? v)) *mod-city-war-vehicle-range*)))
+                      (let* ((guard-foe (find-nearest-enemy-guard v (not (mod-city-vehicle-blue? v)) *mod-city-war-vehicle-range*))
+                             ;; a red vehicle takes Jak instead when he is nearer and in sight
+                             (new-foe (the-as process-focusable
+                                               (or (and (not (mod-city-vehicle-blue? v)) (mod-city-war-jak-foe v guard-foe))
+                                                   guard-foe
+                                                   )
+                                               )
+                                      )
+                             )
                         (cond
                           (new-foe
                             (set! (-> v pursuit-target) (process->handle new-foe))
@@ -908,6 +987,22 @@
                             )
                           )
                         )
+                      )
+                    )
+                  ;; A vehicle idling in `active` with a live guard as its foe starts the pursuit
+                  ;; now. The stock active state begins one only on a frame its sight check runs (1
+                  ;; in 16), and drops the alert flag the next frame when Jak is over 100 m away, so
+                  ;; such a vehicle used to keep its foe in range without ever going after it.
+                  (let ((cur (the-as process-focusable (mod-city-vehicle-foe v))))
+                    (when (and cur
+                               (!= cur *target*)
+                               (not (focus-test? cur dead inactive))
+                               (not (logtest? (-> v flags) (rigid-body-object-flag in-pursuit)))
+                               (-> v next-state)
+                               (= (-> v next-state name) 'active)
+                               )
+                      (logior! (-> v flags) (rigid-body-object-flag alert))
+                      (vehicle-method-108 v)
                       )
                     )
                   )
@@ -1045,6 +1140,11 @@
             (when (= zone 'conflict)
               (set! (-> this fast-spawn) #t)
               (mod-city-war-scan engine)
+              ;; the frame after a flush: guards back on the streets in view
+              (when *mod-city-war-repopulate?*
+                (set! *mod-city-war-repopulate?* #f)
+                (mod-city-war-repopulate engine)
+                )
               )
             (when (!= zone *mod-city-guard-zone*)
               (set! *mod-city-guard-zone* zone)
@@ -1157,7 +1257,9 @@
   "While in the war zone, acquire and engage the nearest guard of the OPPOSING faction within
    ~150 m -- a red crimson-guard hunts blue rebels, a crimson-blue-guard hunts red loyalists (the
    faction is derived from `this` so this one helper is safe for shared states crimson-blue-guard
-   inherits). Targets the foe directly and goes hostile; never touches the city alert.
+   inherits). A red guard also fights Jak, when he is nearer than any blue guard, within 60 m and
+   in sight (mod-city-war-jak-foe); a blue guard never does. Targets the foe directly and goes
+   hostile; never touches the city alert.
    Also ensures red guards in conflict zone wield rifles or grenade launchers rather than just tasers.
    Returns #t if a foe was engaged, #f otherwise (no opposing guard in range / not in the zone).
 
@@ -1178,8 +1280,12 @@
         (crimson-guard-method-225 this (mod-city-roll-war-weapon) #f)
         (logior! (-> this flags) (citizen-flag sticky-weapon))
         )
-      ;; search-blue? is #t for a red guard (hunts blue), #f for a blue guard (hunts red).
-      (let ((foe (find-nearest-enemy-guard this (not (type-type? (-> this type) crimson-blue-guard)) (meters 150))))
+      ;; search-blue? is #t for a red guard (hunts blue), #f for a blue guard (hunts red). A red
+      ;; guard takes Jak instead when he is nearer and in sight (mod-city-war-jak-foe).
+      (let* ((red? (not (type-type? (-> this type) crimson-blue-guard)))
+             (guard-foe (find-nearest-enemy-guard this red? (meters 150)))
+             (foe (the-as process-focusable (or (and red? (mod-city-war-jak-foe this guard-foe)) guard-foe)))
+             )
         (when foe
           (set! (-> this traffic-target-status handle) (process->handle foe))
           (try-update-focus (-> this focus) foe this)
