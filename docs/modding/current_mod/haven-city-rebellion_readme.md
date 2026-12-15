@@ -34,7 +34,7 @@ off), each from a former mod:
 | Mode (Mods menu) | Flag | Former mod | Guards on foot |
 |---|---|---|---|
 | Blue guards | `*mod-city-blue-guards?*` | Blue Krimzon Guard | every ambient guard is a `crimson-blue-guard-reskin`, a red guard in blue (§9.1) |
-| Peaceful city | `*mod-city-peaceful?*` | Peaceful Haven City | `crimson-blue-guard` patrol squads mixed with red guards (§9.2) |
+| Peaceful city | `*mod-city-peaceful?*` | Peaceful Haven City | `crimson-blue-guard` patrol squads only, no red or yellow guard (§9.2) |
 | Rebellion | `*mod-city-insurrection?*` | Haven City Rebellion | the three-front civil war of `crimson-blue-guard` and red guards (§9.3) |
 
 The three flags are defined in `engine/ai/traffic-h.gc` (GAME, always loaded), so a mode switched

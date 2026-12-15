@@ -169,12 +169,12 @@
                    :on-confirm (lambda () (mod-crimson-blueguard-insurrection-toggle-district 'port) (none))
                    :entry-disabled? (lambda () (not *mod-city-insurrection?*))
                    )
-              (new 'static 'popup-menu-flag :label "Bazaars (Est & Ouest)"
+              (new 'static 'popup-menu-flag :label "Bazaars (East and West)"
                    :is-toggled? (lambda () (logtest? *mod-city-conflict-mask* (city-district->mask 'bazaars)))
                    :on-confirm (lambda () (mod-crimson-blueguard-insurrection-toggle-district 'bazaars) (none))
                    :entry-disabled? (lambda () (not *mod-city-insurrection?*))
                    )
-              (new 'static 'popup-menu-flag :label "Gardens (Nord & Sud)"
+              (new 'static 'popup-menu-flag :label "Gardens (North and South)"
                    :is-toggled? (lambda () (logtest? *mod-city-conflict-mask* (city-district->mask 'gardens)))
                    :on-confirm (lambda () (mod-crimson-blueguard-insurrection-toggle-district 'gardens) (none))
                    :entry-disabled? (lambda () (not *mod-city-insurrection?*))
